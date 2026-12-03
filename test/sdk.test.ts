@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import conformance from "../mobile-conformance.json" with { type: "json" };
 import { Bivrotha, type Storage } from "../src/index";
 
 const mem = (m = new Map<string, string>()): Storage & { m: Map<string, string> } => ({
@@ -95,4 +96,39 @@ it("identify scopes later events to the account", async () => {
   const ev = e.got[0]?.body.events[0] as Record<string, Record<string, string>>;
   expect(ev?.subject?.accountId).toBe("acct-1");
   expect(ev?.subject?.propertyIdScoped).toMatch(/^[0-9a-f-]{36}$/);
+});
+
+// Shared with sdk/swift: sdk/react-native/mobile-conformance.json
+type Step = { do: string; name?: string; state?: string };
+const shared = conformance as unknown as {
+  cases: {
+    name: string;
+    steps: Step[];
+    expect: { sent: string[][]; path?: string; storageEmpty?: boolean; queueEmpty?: boolean };
+  }[];
+};
+
+it.each(shared.cases)("conformance: $name", async ({ steps, expect: want }) => {
+  const s = mem();
+  const sent: { url: string; names: string[] }[] = [];
+  let net = "ok";
+  const f: typeof fetch = async (u, init) => {
+    if (net === "offline") throw new Error("offline");
+    const body = JSON.parse(String(init?.body)) as { events: { eventName: string }[] };
+    sent.push({ url: String(u), names: body.events.map((e) => e.eventName) });
+    return new Response("{}", { status: net === "503" ? 503 : 200 });
+  };
+  const mk = () => new Bivrotha({ propertyKey: "pk", storage: s, fetch: f, endpoint: "https://e" });
+  let c = mk();
+  for (const st of steps) {
+    if (st.do === "track") await c.track(st.name as string);
+    else if (st.do === "flush") await c.flush();
+    else if (st.do === "consent") await c.setConsent(st.state as "granted" | "denied");
+    else if (st.do === "net") net = st.state as string;
+    else if (st.do === "restart") c = mk();
+  }
+  expect(sent.map((x) => x.names)).toEqual(want.sent);
+  if (want.path) expect(sent[0]?.url).toBe(`https://e${want.path}`);
+  if (want.storageEmpty) expect(s.m.size).toBe(0);
+  if (want.queueEmpty) expect(JSON.parse(s.m.get("bvr_q") ?? "[]")).toEqual([]);
 });

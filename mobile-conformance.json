@@ -1,0 +1,23 @@
+{
+  "note": "Shared by sdk/react-native and sdk/swift. Steps drive one client over a recording fake edge; `restart` builds a new client on the same storage. net: ok | offline | 503. sent = event names per batch POST, in order.",
+  "cases": [
+    {"name": "nothing sent or stored before consent is set",
+     "steps": [{"do": "track", "name": "a"}, {"do": "flush"}],
+     "expect": {"sent": [], "storageEmpty": true}},
+    {"name": "granting consent flushes the memory queue to /v1/batch",
+     "steps": [{"do": "track", "name": "a"}, {"do": "consent", "state": "granted"}],
+     "expect": {"sent": [["a"]], "path": "/v1/batch?k=pk"}},
+    {"name": "denied drops pre-consent events",
+     "steps": [{"do": "consent", "state": "denied"}, {"do": "track", "name": "a"}, {"do": "consent", "state": "granted"}],
+     "expect": {"sent": []}},
+    {"name": "disk queue survives restart",
+     "steps": [{"do": "consent", "state": "granted"}, {"do": "net", "state": "offline"},
+               {"do": "track", "name": "a"}, {"do": "track", "name": "b"},
+               {"do": "net", "state": "ok"}, {"do": "restart"}, {"do": "consent", "state": "granted"}],
+     "expect": {"sent": [["a", "b"]], "queueEmpty": true}},
+    {"name": "revoking consent purges the queue and sends only a revoke notice",
+     "steps": [{"do": "consent", "state": "granted"}, {"do": "net", "state": "503"}, {"do": "track", "name": "a"},
+               {"do": "net", "state": "ok"}, {"do": "consent", "state": "denied"}],
+     "expect": {"sent": [["consent.revoke"]], "queueEmpty": true}}
+  ]
+}
