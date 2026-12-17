@@ -1,22 +1,29 @@
 {
   "name": "@bivrotha/react-native",
   "version": "0.1.0",
-  "repository": { "type": "git", "url": "git+https://github.com/bivrotha-dev/bivrotha-react-native.git" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bivrotha-dev/bivrotha-react-native.git"
+  },
   "license": "Apache-2.0",
   "type": "module",
   "sideEffects": false,
   "main": "./src/index.ts",
   "types": "./src/index.ts",
-  "exports": { ".": "./src/index.ts" },
-  "files": ["src"],
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
   "scripts": {
     "typecheck": "tsc --noEmit -p .",
     "lint": "biome ci .",
     "test": "vitest run"
   },
   "devDependencies": {
-    "@biomejs/biome": "catalog:",
-    "typescript": "catalog:",
-    "vitest": "catalog:"
+    "@biomejs/biome": "2.6.9",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
   }
 }
