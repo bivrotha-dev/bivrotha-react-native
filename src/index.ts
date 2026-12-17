@@ -95,6 +95,9 @@ export interface RecItem {
   score: number;
   /** "Because you viewed X": `code` (trending, similar, ...), `text`, anchor `itemId`. */
   reason?: { code?: string; text?: string; itemId?: string };
+  /** Provenance of the reason: first_party, profile_interests or catalog. */
+  source?: "first_party" | "profile_interests" | "catalog";
+  asOf?: string;
   /** Catalog fields as returned (title, url, image, price, currency, ...), when any. */
   fields?: Record<string, unknown>;
 }
