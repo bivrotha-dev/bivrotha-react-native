@@ -1,4 +1,4 @@
-# Bivrotha React Native SDK
+# @bivrotha/react-native
 
 Consent-first event collection for React Native and Expo apps. Zero runtime dependencies, compiled
 JavaScript with TypeScript types, an offline disk queue, app lifecycle and screen events, deep-link
