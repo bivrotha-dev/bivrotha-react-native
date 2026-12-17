@@ -65,7 +65,7 @@ export class Bivrotha {
 
   constructor(o: Options) {
     this.#o = o;
-    this.#endpoint = (o.endpoint ?? "https://edge.bivrotha.net").replace(/\/$/, "");
+    this.#endpoint = (o.endpoint ?? "https://edge.bivrotha.com").replace(/\/$/, "");
   }
 
   get consent(): ConsentStatus {

@@ -1,6 +1,8 @@
 {
   "name": "@bivrotha/react-native",
   "version": "0.1.0",
+  "repository": { "type": "git", "url": "git+https://github.com/bivrotha-dev/bivrotha-react-native.git" },
+  "license": "Apache-2.0",
   "type": "module",
   "sideEffects": false,
   "main": "./src/index.ts",
