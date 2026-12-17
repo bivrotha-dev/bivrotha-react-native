@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import conformance from "../mobile-conformance.json" with { type: "json" };
-import { Bivrotha, type Storage } from "../src/index";
+import { Bivrotha, bucket, type Storage } from "../src/index";
 
 const mem = (m = new Map<string, string>()): Storage & { m: Map<string, string> } => ({
   m,
@@ -98,37 +98,58 @@ it("identify scopes later events to the account", async () => {
   expect(ev?.subject?.propertyIdScoped).toMatch(/^[0-9a-f-]{36}$/);
 });
 
-// Shared with sdk/swift: sdk/react-native/mobile-conformance.json
-type Step = { do: string; name?: string; state?: string };
+// The one mobile suite, shared with swift, kotlin, flutter and unity: sdk/react-native/mobile-conformance.json
+type Step = { do: string; name?: string; state?: string; times?: number };
 const shared = conformance as unknown as {
+  invariants: { eventId: string; purpose: string; schemaVersion: number };
+  bucket: { salt: string; flag: string; subject: string; value: string }[];
   cases: {
     name: string;
     steps: Step[];
-    expect: { sent: string[][]; path?: string; storageEmpty?: boolean; queueEmpty?: boolean };
+    expect: {
+      sent?: string[][];
+      sentCounts?: number[];
+      path?: string;
+      storageEmpty?: boolean;
+      queueEmpty?: boolean;
+    };
   }[];
 };
 
 it.each(shared.cases)("conformance: $name", async ({ steps, expect: want }) => {
   const s = mem();
-  const sent: { url: string; names: string[] }[] = [];
+  const sent: { url: string; events: Record<string, unknown>[] }[] = [];
   let net = "ok";
   const f: typeof fetch = async (u, init) => {
     if (net === "offline") throw new Error("offline");
-    const body = JSON.parse(String(init?.body)) as { events: { eventName: string }[] };
-    sent.push({ url: String(u), names: body.events.map((e) => e.eventName) });
-    return new Response("{}", { status: net === "503" ? 503 : 200 });
+    if (net === "503") return new Response("", { status: 503 });
+    const body = JSON.parse(String(init?.body)) as { events: Record<string, unknown>[] };
+    sent.push({ url: String(u), events: body.events });
+    return new Response("{}", { status: 200 });
   };
   const mk = () => new Bivrotha({ propertyKey: "pk", storage: s, fetch: f, endpoint: "https://e" });
   let c = mk();
   for (const st of steps) {
-    if (st.do === "track") await c.track(st.name as string);
+    if (st.do === "track") for (let i = 0; i < (st.times ?? 1); i++) await c.track(st.name as string);
     else if (st.do === "flush") await c.flush();
     else if (st.do === "consent") await c.setConsent(st.state as "granted" | "denied");
     else if (st.do === "net") net = st.state as string;
     else if (st.do === "restart") c = mk();
+    else throw new Error(`unknown step ${st.do}`);
   }
-  expect(sent.map((x) => x.names)).toEqual(want.sent);
+  if (want.sent) expect(sent.map((x) => x.events.map((e) => e.eventName))).toEqual(want.sent);
+  if (want.sentCounts) expect(sent.map((x) => x.events.length)).toEqual(want.sentCounts);
   if (want.path) expect(sent[0]?.url).toBe(`https://e${want.path}`);
   if (want.storageEmpty) expect(s.m.size).toBe(0);
   if (want.queueEmpty) expect(JSON.parse(s.m.get("bvr_q") ?? "[]")).toEqual([]);
+  const inv = shared.invariants;
+  for (const e of sent.flatMap((x) => x.events)) {
+    expect(e.eventId).toMatch(new RegExp(inv.eventId));
+    expect(e.purposes).toContain(inv.purpose);
+    expect(e.schemaVersion).toBe(inv.schemaVersion);
+  }
+});
+
+it.each(shared.bucket)("conformance: bucket($salt, $flag, $subject)", ({ salt, flag, subject, value }) => {
+  expect(bucket(salt, flag, subject).toFixed(12)).toBe(value);
 });

@@ -1,5 +1,13 @@
 {
-  "note": "Shared by sdk/react-native and sdk/swift. Steps drive one client over a recording fake edge; `restart` builds a new client on the same storage. net: ok | offline | 503. sent = event names per batch POST, in order.",
+  "note": "The one mobile conformance suite (MOB-5): sdk/react-native, sdk/swift, sdk/kotlin, sdk/flutter and sdk/unity all run it. Steps drive one client over a recording fake edge; `restart` builds a new client on the same storage. net: ok | offline | 503. `sent` = event names per batch POST the edge ACCEPTED (2xx), in order; requests answered 503 or thrown offline are not recorded. A track step with `times` tracks that name n times. `sentCounts` = number of events per accepted batch. Every runner also checks `invariants` against every accepted event. `bucket` vectors pin flag bucketing to engine/crates/experiment.",
+  "invariants": {
+    "eventId": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+    "purpose": "PURPOSE_ANALYTICS",
+    "schemaVersion": 1
+  },
+  "bucket": [
+    {"salt": "variant", "flag": "checkout", "subject": "u1", "value": "0.224690276589"}
+  ],
   "cases": [
     {"name": "nothing sent or stored before consent is set",
      "steps": [{"do": "track", "name": "a"}, {"do": "flush"}],
@@ -18,6 +26,17 @@
     {"name": "revoking consent purges the queue and sends only a revoke notice",
      "steps": [{"do": "consent", "state": "granted"}, {"do": "net", "state": "503"}, {"do": "track", "name": "a"},
                {"do": "net", "state": "ok"}, {"do": "consent", "state": "denied"}],
-     "expect": {"sent": [["consent.revoke"]], "queueEmpty": true}}
+     "expect": {"sent": [["consent.revoke"]], "queueEmpty": true}},
+    {"name": "batches of 20 are sent when the queue fills, the rest on flush",
+     "steps": [{"do": "consent", "state": "granted"}, {"do": "track", "name": "e", "times": 21}, {"do": "flush"}],
+     "expect": {"sentCounts": [20, 1], "queueEmpty": true}},
+    {"name": "5xx keeps the batch and a later flush retries it",
+     "steps": [{"do": "consent", "state": "granted"}, {"do": "net", "state": "503"}, {"do": "track", "name": "a"},
+               {"do": "flush"}, {"do": "net", "state": "ok"}, {"do": "flush"}],
+     "expect": {"sent": [["a"]], "queueEmpty": true}},
+    {"name": "offline keeps the batch and a later flush retries it",
+     "steps": [{"do": "consent", "state": "granted"}, {"do": "net", "state": "offline"}, {"do": "track", "name": "a"},
+               {"do": "flush"}, {"do": "net", "state": "ok"}, {"do": "flush"}],
+     "expect": {"sent": [["a"]], "queueEmpty": true}}
   ]
 }

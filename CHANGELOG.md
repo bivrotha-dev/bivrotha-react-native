@@ -1,0 +1,23 @@
+# Changelog
+
+All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [semver](https://semver.org/) (see STABILITY.md).
+
+## [0.2.0] - 2026-12-17
+
+### Added
+- Compiled CommonJS output and `.d.ts` types in `dist/` (0.1.0 shipped raw TypeScript, which broke apps that do not transpile dependencies).
+- Expo config plugin (`app.plugin.js`): privacy manifest entries and `extra.bivrotha`.
+- `attachLifecycle` (app_opened, app_backgrounded + flush, deep_link_opened), `screenTracker` for React Navigation, `screen()`, `setPushToken`, `attributionFromUrl`.
+- `setPersonalization`, `variant` (local flag evaluation with one `$exposure`), `features`, `recommend`, `refreshFlags`, `subjectId()`.
+- `context.timezone`.
+
+### Changed
+- `package.json` no longer sets `"type": "module"`; entry points are `dist/index.js` and `app.plugin.js`.
+
+### Fixed
+- Events now carry `purposes: ["PURPOSE_ANALYTICS"]`. Without it the edge rejected every event with `400 invalid_envelope`, and because 4xx is permanent the queue dropped them: 0.1.0 delivered nothing.
+- Concurrent `track()` calls could lose events (unserialised read-modify-write of the stored queue).
+
+## [0.1.0]
+
+First release.

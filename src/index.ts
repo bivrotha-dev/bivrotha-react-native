@@ -1,5 +1,6 @@
 // Zero-dependency mobile client. React Native supplies fetch; persistence is any
 // AsyncStorage-shaped object (pass @react-native-async-storage/async-storage or similar).
+// App lifecycle, screens, deep links and push tokens live in ./lifecycle (pass RN modules in).
 export type ConsentStatus = "granted" | "denied" | "unknown";
 export type Attrs = Record<string, unknown>;
 
@@ -20,24 +21,51 @@ export interface Options {
   now?: () => number;
 }
 
-interface WireEvent {
+export interface WireEvent {
   eventId: string;
   eventName: string;
   schemaVersion: number;
   occurredAt: string;
   subject: { propertyIdScoped: string; accountId?: string };
-  context: { locale?: string };
+  purposes: string[];
+  context: { locale?: string; timezone?: string };
   attributes: Attrs;
   provenance: { sdk: string; sdkVersion: string };
 }
 
-const SDK_VERSION = "0.1.0";
+export interface Variant {
+  key: string;
+  weight: number;
+}
+export interface Flag {
+  key: string;
+  enabled: boolean;
+  default_variant: string;
+  variants: Variant[];
+  audience?: string | null;
+  rollout_pct?: number;
+}
+export interface RecItem {
+  id: string;
+  score: number;
+}
+
+export const SDK_VERSION = "0.2.0";
 const QKEY = "bvr_q";
 const AKEY = "bvr_aid";
+const PKEY = "bvr_pz";
 
-export function uuidv7(now = Date.now()): string {
+function rand16(): Uint8Array {
   const b = new Uint8Array(16);
-  for (let i = 0; i < 16; i++) b[i] = Math.floor(Math.random() * 256);
+  const c = (globalThis as { crypto?: { getRandomValues?(a: Uint8Array): Uint8Array } }).crypto;
+  if (c?.getRandomValues) c.getRandomValues(b);
+  else for (let i = 0; i < 16; i++) b[i] = Math.floor(Math.random() * 256);
+  return b;
+}
+
+/** UUIDv7: the edge rejects any other event id version. */
+export function uuidv7(now = Date.now()): string {
+  const b = rand16();
   let t = now;
   for (let i = 5; i >= 0; i--) {
     b[i] = t % 256;
@@ -49,19 +77,76 @@ export function uuidv7(now = Date.now()): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
+const MASK = (1n << 64n) - 1n;
+
+// Hermes before RN 0.74 has no TextEncoder; encodeURIComponent's %XX escapes are the UTF-8 bytes.
+function utf8(s: string): number[] {
+  const out: number[] = [];
+  for (const part of encodeURIComponent(s).split(/(%[0-9A-F]{2})/)) {
+    if (part.startsWith("%")) out.push(Number.parseInt(part.slice(1), 16));
+    else for (const ch of part) out.push(ch.charCodeAt(0));
+  }
+  return out;
+}
+
+/** FNV-1a 64, identical to engine/crates/experiment `bucket` and the browser SDK. */
+export function bucket(salt: string, flag: string, subject: string): number {
+  let h = 0xcbf29ce484222325n;
+  for (const p of [salt, flag, subject]) {
+    for (const b of [...utf8(p), 0xff]) h = ((h ^ BigInt(b)) * 0x100000001b3n) & MASK;
+  }
+  return Number(h >> 11n) / 2 ** 53;
+}
+
+/** Pure local evaluation; mirrors the engine. Returns the variant and whether it counts as exposure. */
+export function evaluate(
+  flag: Flag,
+  subject: string,
+  segments: string[] = [],
+): { variant: string; exposure: boolean } {
+  const def = { variant: flag.default_variant, exposure: false };
+  const total = flag.variants.reduce((s, v) => s + v.weight, 0);
+  if (!flag.enabled || total === 0 || !subject) return def;
+  if (flag.audience && !segments.includes(flag.audience)) return def;
+  const pct = Math.min(100, Math.max(0, flag.rollout_pct ?? 100));
+  if (bucket("rollout", flag.key, subject) * 100 >= pct) return def;
+  let at = bucket("variant", flag.key, subject) * total;
+  for (const v of flag.variants) {
+    if (at < v.weight) return { variant: v.key, exposure: true };
+    at -= v.weight;
+  }
+  return def;
+}
+
+/** 'interest.*' style glob: '*' matches any run of characters. */
+export function globMatch(pattern: string, s: string): boolean {
+  const re = pattern
+    .split("*")
+    .map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+    .join(".*");
+  return new RegExp(`^${re}$`).test(s);
+}
+
 /**
  * Consent starts "unknown": events wait in memory only, nothing touches disk or network.
  * "denied" drops events; "granted" persists the queue to storage and sends batches.
  * Pass the ATT / Play consent result straight to setConsent.
+ * Flags, profile features and recommendations additionally need the personalization
+ * purpose (setPersonalization(true)); without it they fail closed with no network call.
  */
 export class Bivrotha {
   #o: Options;
   #endpoint: string;
   #status: ConsentStatus = "unknown";
+  #personalization = false;
   #mem: WireEvent[] = [];
   #anon = uuidv7();
   #accountId: string | undefined;
+  #screen: string | undefined;
   #sending = false;
+  #chain: Promise<unknown> = Promise.resolve();
+  #flags: Promise<Record<string, Flag>> | undefined;
+  #exposed = new Set<string>();
 
   constructor(o: Options) {
     this.#o = o;
@@ -72,6 +157,15 @@ export class Bivrotha {
     return this.#status;
   }
 
+  get personalization(): boolean {
+    return this.#personalization;
+  }
+
+  /** The pseudonymous id events are scoped to (stable once consent is granted). */
+  get anonymousId(): string {
+    return this.#anon;
+  }
+
   async setConsent(s: ConsentStatus): Promise<void> {
     const was = this.#status;
     this.#status = s;
@@ -79,18 +173,32 @@ export class Bivrotha {
       const saved = await this.#o.storage.getItem(AKEY);
       if (saved) this.#anon = saved;
       else await this.#o.storage.setItem(AKEY, this.#anon);
-      const disk = await this.#load();
-      await this.#save([...disk, ...this.#mem]);
+      this.#personalization ||= (await this.#o.storage.getItem(PKEY)) === "1";
+      const pending = this.#mem;
       this.#mem = [];
+      await this.#serial(async () => this.#save([...(await this.#load()), ...pending]));
       await this.flush();
     } else if (s !== "granted" && was === "granted") {
       this.#mem = [];
+      this.#personalization = false;
+      this.#flags = undefined;
       await this.#o.storage.removeItem(QKEY);
       await this.#o.storage.removeItem(AKEY);
+      await this.#o.storage.removeItem(PKEY);
       // revoke notice carries no profile data and is never stored
       await this.#post([this.#make("consent.revoke", {})]).catch(() => {});
     }
     if (s === "denied") this.#mem = [];
+  }
+
+  /** Grants or withdraws the personalization purpose (flags, features, recommendations). */
+  async setPersonalization(on: boolean): Promise<void> {
+    this.#personalization = on;
+    if (!on) this.#flags = undefined;
+    if (this.#status === "granted") {
+      if (on) await this.#o.storage.setItem(PKEY, "1");
+      else await this.#o.storage.removeItem(PKEY);
+    }
   }
 
   async track(name: string, attrs: Attrs = {}): Promise<void> {
@@ -101,8 +209,19 @@ export class Bivrotha {
       this.#mem = [...this.#mem, e].slice(-max);
       return;
     }
-    await this.#save([...(await this.#load()), e].slice(-max));
-    if ((await this.#load()).length >= (this.#o.batchSize ?? 20)) await this.flush();
+    const n = await this.#serial(async () => {
+      const q = [...(await this.#load()), e].slice(-max);
+      await this.#save(q);
+      return q.length;
+    });
+    if (n >= (this.#o.batchSize ?? 20)) await this.flush();
+  }
+
+  /** Records a screen view (attributes.screen, plus the previous screen as attributes.from). */
+  async screen(name: string, attrs: Attrs = {}): Promise<void> {
+    const from = this.#screen;
+    this.#screen = name;
+    await this.track("screen_view", from ? { screen: name, from, ...attrs } : { screen: name, ...attrs });
   }
 
   async identify(accountId: string): Promise<void> {
@@ -114,6 +233,8 @@ export class Bivrotha {
     this.#accountId = undefined;
     this.#anon = uuidv7();
     this.#mem = [];
+    this.#flags = undefined;
+    this.#exposed.clear();
     await this.#o.storage.removeItem(QKEY);
     if (this.#status === "granted") await this.#o.storage.setItem(AKEY, this.#anon);
   }
@@ -136,11 +257,102 @@ export class Bivrotha {
         const permanent =
           res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429;
         if (!res.ok && !permanent) return;
-        await this.#save((await this.#load()).slice(batch.length));
+        await this.#serial(async () => this.#save((await this.#load()).slice(batch.length)));
       }
     } finally {
       this.#sending = false;
     }
+  }
+
+  /** Runs queue read-modify-write steps one at a time, so concurrent track() calls never lose events. */
+  #serial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.#chain.then(fn, fn);
+    this.#chain = run.catch(() => {});
+    return run;
+  }
+
+  #canPersonalize(): boolean {
+    return this.#status === "granted" && this.#personalization;
+  }
+
+  /** Variant for `key`, evaluated locally; fails closed to `fallback` without personalization consent. */
+  async variant(key: string, opts: { segments?: string[]; fallback?: string } = {}): Promise<string> {
+    const fallback = opts.fallback ?? "control";
+    if (!this.#canPersonalize()) return fallback;
+    let flags: Record<string, Flag>;
+    try {
+      flags = await this.#loadFlags();
+    } catch {
+      return fallback; // a flag read must never crash the app
+    }
+    const flag = flags[key];
+    if (!flag) return fallback;
+    const d = evaluate(flag, this.subjectId(), opts.segments);
+    if (d.exposure && !this.#exposed.has(key)) {
+      this.#exposed.add(key);
+      await this.track("$exposure", { flag: key, variant: d.variant });
+    }
+    return d.exposure ? d.variant : flag.default_variant;
+  }
+
+  /** Re-reads the flag document on the next variant() call. */
+  refreshFlags(): void {
+    this.#flags = undefined;
+  }
+
+  #loadFlags(): Promise<Record<string, Flag>> {
+    this.#flags ??= this.#get(`/v1/flags?k=${encodeURIComponent(this.#o.propertyKey)}`)
+      .then((j) => Object.fromEntries(((j as { flags?: Flag[] }).flags ?? []).map((f) => [f.key, f])))
+      .catch((e: unknown) => {
+        this.#flags = undefined;
+        throw e;
+      });
+    return this.#flags;
+  }
+
+  /** Profile features matching any glob (e.g. "interest.*"); {} without personalization consent. */
+  async features(patterns: string[]): Promise<Record<string, number>> {
+    if (!this.#canPersonalize()) return {};
+    const q = `k=${encodeURIComponent(this.#o.propertyKey)}&purpose=personalization`;
+    const j = (await this.#get(
+      `/v1/profiles/${encodeURIComponent(this.subjectId())}/features?${q}`,
+    )) as { features?: { key: string; value?: number }[] };
+    const out: Record<string, number> = {};
+    // protojson omits zero-valued doubles
+    for (const f of j.features ?? []) if (patterns.some((p) => globMatch(p, f.key))) out[f.key] = f.value ?? 0;
+    return out;
+  }
+
+  /** Ranks candidate item ids for this user; [] without personalization consent. */
+  async recommend(o: { candidateIds: string[]; limit?: number }): Promise<RecItem[]> {
+    if (!this.#canPersonalize()) return [];
+    const res = await (this.#o.fetch ?? fetch)(
+      `${this.#endpoint}/v1/recommend?k=${encodeURIComponent(this.#o.propertyKey)}`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          subjectId: this.subjectId(),
+          purpose: "PURPOSE_RECOMMENDATIONS",
+          candidateIds: o.candidateIds,
+          limit: o.limit ?? 6,
+        }),
+      },
+    );
+    if (!res.ok) throw new Error(`recommend: status ${res.status}`);
+    const raw = ((await res.json()) as { items?: { itemId: string; score?: number }[] }).items ?? [];
+    return raw.map((i) => ({ id: i.itemId, score: i.score ?? 0 }));
+  }
+
+  /** The id the edge knows this user by: the account id once identified, else the anonymous id. */
+  subjectId(): string {
+    return this.#accountId ?? this.#anon;
+  }
+
+  async #get(path: string): Promise<unknown> {
+    const res = await (this.#o.fetch ?? fetch)(`${this.#endpoint}${path}`);
+    if (!res.ok) throw new Error(`${path.split("?")[0]}: status ${res.status}`);
+    return res.json();
   }
 
   #post(events: WireEvent[]): Promise<Response> {
@@ -166,6 +378,11 @@ export class Bivrotha {
 
   #make(eventName: string, attributes: Attrs): WireEvent {
     const now = this.#o.now?.() ?? Date.now();
+    // context is a closed proto message on the edge: unknown keys reject the whole event
+    const context: WireEvent["context"] = {};
+    if (this.#o.locale) context.locale = this.#o.locale;
+    const tz = Intl.DateTimeFormat?.().resolvedOptions?.().timeZone;
+    if (tz) context.timezone = tz;
     return {
       eventId: uuidv7(now),
       eventName,
@@ -174,9 +391,14 @@ export class Bivrotha {
       subject: this.#accountId
         ? { propertyIdScoped: this.#anon, accountId: this.#accountId }
         : { propertyIdScoped: this.#anon },
-      context: this.#o.locale ? { locale: this.#o.locale } : {},
+      // the edge rejects events without a purpose; events only leave after analytics consent
+      purposes: ["PURPOSE_ANALYTICS"],
+      context,
       attributes,
       provenance: { sdk: "bivrotha-react-native", sdkVersion: SDK_VERSION },
     };
   }
 }
+
+export { attachLifecycle, attributionFromUrl, screenTracker, setPushToken } from "./lifecycle";
+export type { AppStateLike, LinkingLike } from "./lifecycle";
