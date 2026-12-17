@@ -1,6 +1,15 @@
 import { expect, it } from "vitest";
+import vectors from "../../flags-v2-vectors.json" with { type: "json" };
 import conformance from "../mobile-conformance.json" with { type: "json" };
-import { Bivrotha, bucket, type Storage } from "../src/index";
+import {
+  Bivrotha,
+  bucket,
+  type Decision,
+  type EvalContext,
+  evaluateWith,
+  type Flag,
+  type Storage,
+} from "../src/index";
 
 const mem = (m = new Map<string, string>()): Storage & { m: Map<string, string> } => ({
   m,
@@ -152,4 +161,17 @@ it.each(shared.cases)("conformance: $name", async ({ steps, expect: want }) => {
 
 it.each(shared.bucket)("conformance: bucket($salt, $flag, $subject)", ({ salt, flag, subject, value }) => {
   expect(bucket(salt, flag, subject).toFixed(12)).toBe(value);
+});
+
+// Flags ruleset v2, shared with the engine and every SDK: sdk/flags-v2-vectors.json
+const v2 = vectors as unknown as {
+  bucket: { salt: string; flag: string; subject: string; value: string }[];
+  flags: Flag[];
+  cases: { name: string; flag: string; ctx: EvalContext; expect: Decision }[];
+};
+it.each(v2.bucket)("flags v2: bucket($salt, $flag, $subject)", (b) => {
+  expect(bucket(b.salt, b.flag, b.subject).toFixed(12)).toBe(b.value);
+});
+it.each(v2.cases)("flags v2: $name", (c) => {
+  expect(evaluateWith(v2.flags.find((f) => f.key === c.flag) as Flag, c.ctx)).toEqual(c.expect);
 });

@@ -70,6 +70,30 @@ describe("personalization surface", () => {
     expect(exposures).toHaveLength(1);
   });
 
+  it("serves rule variants and typed values (ruleset v2)", async () => {
+    const flag = {
+      ...FLAG,
+      key: "limit",
+      type: "number" as const,
+      default_variant: "low",
+      rollout_pct: 0,
+      variants: [
+        { key: "low", weight: 1, value: 10 },
+        { key: "high", weight: 1, value: 20 },
+      ],
+      rules: [{ conditions: [{ attr: "trait.plan", op: "eq", value: "pro" }], variant: "high" }],
+    };
+    const e = edge({ "/v1/flags": { environment: "prod", flags: [flag] } });
+    const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: e.f, endpoint: "https://e" });
+    await c.setConsent("granted");
+    await c.setPersonalization(true);
+    expect(await c.variant("limit", { traits: { plan: "pro" } })).toBe("high");
+    expect(await c.value("limit", 0, { traits: { plan: "pro" } })).toBe(20);
+    expect(await c.value("limit", 0)).toBe(10);
+    expect(await c.value("limit", "x")).toBe("x");
+    expect(await c.value("missing", 5)).toBe(5);
+  });
+
   it("flag read failure returns the fallback", async () => {
     const c = new Bivrotha({
       propertyKey: "pk",
