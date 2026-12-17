@@ -7,9 +7,9 @@ import {
   evaluate,
   type Flag,
   globMatch,
+  type Storage,
   screenTracker,
   setPushToken,
-  type Storage,
   uuidv7,
 } from "../src/index";
 
@@ -45,7 +45,12 @@ const FLAG: Flag = {
 describe("personalization surface", () => {
   it("fails closed with no network call until both consents are given", async () => {
     const e = edge({ "/v1/flags": { flags: [FLAG] } });
-    const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: e.f, endpoint: "https://e" });
+    const c = new Bivrotha({
+      propertyKey: "pk",
+      storage: mem(),
+      fetch: e.f,
+      endpoint: "https://e",
+    });
     expect(await c.variant("checkout")).toBe("control");
     expect(await c.features(["*"])).toEqual({});
     expect(await c.recommend({ candidateIds: ["a"] })).toEqual([]);
@@ -56,7 +61,13 @@ describe("personalization surface", () => {
 
   it("evaluates flags locally and tracks one $exposure", async () => {
     const e = edge({ "/v1/flags": { flags: [FLAG] } });
-    const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: e.f, endpoint: "https://e", batchSize: 1 });
+    const c = new Bivrotha({
+      propertyKey: "pk",
+      storage: mem(),
+      fetch: e.f,
+      endpoint: "https://e",
+      batchSize: 1,
+    });
     await c.setConsent("granted");
     await c.setPersonalization(true);
     expect(await c.variant("checkout")).toBe("treatment");
@@ -84,7 +95,12 @@ describe("personalization surface", () => {
       rules: [{ conditions: [{ attr: "trait.plan", op: "eq", value: "pro" }], variant: "high" }],
     };
     const e = edge({ "/v1/flags": { environment: "prod", flags: [flag] } });
-    const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: e.f, endpoint: "https://e" });
+    const c = new Bivrotha({
+      propertyKey: "pk",
+      storage: mem(),
+      fetch: e.f,
+      endpoint: "https://e",
+    });
     await c.setConsent("granted");
     await c.setPersonalization(true);
     expect(await c.variant("limit", { traits: { plan: "pro" } })).toBe("high");
@@ -108,19 +124,33 @@ describe("personalization surface", () => {
 
   it("features filter by glob and default missing values to 0", async () => {
     const e = edge({
-      "/features": { features: [{ key: "interest.shoes", value: 0.7 }, { key: "interest.bags" }, { key: "ltv" }] },
+      "/features": {
+        features: [{ key: "interest.shoes", value: 0.7 }, { key: "interest.bags" }, { key: "ltv" }],
+      },
     });
-    const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: e.f, endpoint: "https://e" });
+    const c = new Bivrotha({
+      propertyKey: "pk",
+      storage: mem(),
+      fetch: e.f,
+      endpoint: "https://e",
+    });
     await c.setConsent("granted");
     await c.setPersonalization(true);
     await c.identify("acct-1");
     expect(await c.features(["interest.*"])).toEqual({ "interest.shoes": 0.7, "interest.bags": 0 });
-    expect(e.calls.at(-1)?.url).toBe("https://e/v1/profiles/acct-1/features?k=pk&purpose=personalization");
+    expect(e.calls.at(-1)?.url).toBe(
+      "https://e/v1/profiles/acct-1/features?k=pk&purpose=personalization",
+    );
   });
 
   it("recommend posts the browser SDK body and maps items", async () => {
     const e = edge({ "/v1/recommend": { items: [{ itemId: "b", score: 2 }, { itemId: "a" }] } });
-    const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: e.f, endpoint: "https://e" });
+    const c = new Bivrotha({
+      propertyKey: "pk",
+      storage: mem(),
+      fetch: e.f,
+      endpoint: "https://e",
+    });
     await c.setConsent("granted");
     await c.setPersonalization(true);
     expect(await c.recommend({ candidateIds: ["a", "b"], limit: 2 })).toEqual([
@@ -142,17 +172,32 @@ describe("personalization surface", () => {
         items: [{ id: "x", score: 3, reason: { code: "trending" }, title: "Shoe" }],
       },
     });
-    const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: e.f, endpoint: "https://e" });
+    const c = new Bivrotha({
+      propertyKey: "pk",
+      storage: mem(),
+      fetch: e.f,
+      endpoint: "https://e",
+    });
     expect((await c.recommendations({ slot: "home" })).items).toEqual([]);
     expect(e.calls).toEqual([]); // no consent: nothing sent
     await c.setConsent("granted");
-    const out = await c.recommendations({ catalog: "shop", strategy: "similar", itemId: "s1", limit: 4 });
+    const out = await c.recommendations({
+      catalog: "shop",
+      strategy: "similar",
+      itemId: "s1",
+      limit: 4,
+    });
     expect(out).toEqual({
       recId: "r1",
       strategy: "trending",
       items: [{ id: "x", score: 3, reason: { code: "trending" }, fields: { title: "Shoe" } }],
     });
-    expect(e.calls.at(-1)?.body).toEqual({ catalog: "shop", strategy: "similar", itemId: "s1", limit: 4 });
+    expect(e.calls.at(-1)?.body).toEqual({
+      catalog: "shop",
+      strategy: "similar",
+      itemId: "s1",
+      limit: 4,
+    });
   });
 
   it("personalization survives restart and is purged on revoke", async () => {
@@ -226,9 +271,19 @@ describe("lifecycle", () => {
     await c.flush();
     const events = e.calls
       .filter((x) => x.url.includes("/v1/batch"))
-      .flatMap((x) => (x.body as { events: { eventName: string; attributes: Record<string, unknown> }[] }).events);
+      .flatMap(
+        (x) =>
+          (x.body as { events: { eventName: string; attributes: Record<string, unknown> }[] })
+            .events,
+      );
     const names = events.map((x) => x.eventName);
-    expect(names).toEqual(["app_opened", "deep_link_opened", "app_backgrounded", "app_opened", "deep_link_opened"]);
+    expect(names).toEqual([
+      "app_opened",
+      "deep_link_opened",
+      "app_backgrounded",
+      "app_opened",
+      "deep_link_opened",
+    ]);
     expect(events[1]?.attributes).toEqual({ link: "myapp://product/1", utm_source: "mail" });
     expect(JSON.stringify(events)).not.toContain("secret");
     detach();
@@ -257,7 +312,8 @@ describe("lifecycle", () => {
     await setPushToken(c, "tok", "fcm");
     await c.flush();
     const events = e.calls.flatMap(
-      (x) => (x.body as { events: { eventName: string; attributes: Record<string, unknown> }[] }).events,
+      (x) =>
+        (x.body as { events: { eventName: string; attributes: Record<string, unknown> }[] }).events,
     );
     expect(events.map((x) => x.attributes)).toEqual([
       { screen: "Home" },
@@ -269,16 +325,19 @@ describe("lifecycle", () => {
 
 describe("expo config plugin", () => {
   // the plugin is CommonJS: Node exposes module.exports as the default export
-  const load = async () => (await import("../app.plugin.js")).default as unknown as (
-    c: Record<string, unknown>,
-    p?: Record<string, unknown>,
-  ) => { ios: { privacyManifests: Record<string, unknown> }; extra: Record<string, unknown> };
+  const load = async () =>
+    (await import("../app.plugin.js")).default as unknown as (
+      c: Record<string, unknown>,
+      p?: Record<string, unknown>,
+    ) => { ios: { privacyManifests: Record<string, unknown> }; extra: Record<string, unknown> };
 
   it("adds privacy manifest entries without duplicating existing ones", async () => {
     const plugin = await load();
     const once = plugin({ name: "app" }, { propertyKey: "pk_1" });
     const twice = plugin(once, { propertyKey: "pk_1" });
-    const types = twice.ios.privacyManifests.NSPrivacyCollectedDataTypes as { NSPrivacyCollectedDataType: string }[];
+    const types = twice.ios.privacyManifests.NSPrivacyCollectedDataTypes as {
+      NSPrivacyCollectedDataType: string;
+    }[];
     expect(types.map((t) => t.NSPrivacyCollectedDataType)).toEqual([
       "NSPrivacyCollectedDataTypeUserID",
       "NSPrivacyCollectedDataTypeProductInteraction",

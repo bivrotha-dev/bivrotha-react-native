@@ -2,11 +2,16 @@
 // app.json: "plugins": [["@bivrotha/react-native", { "propertyKey": "pk_...", "endpoint": "https://edge.example.com" }]]
 // - merges the App Store privacy manifest entries for the data this SDK sends (ios.privacyManifests),
 // - exposes propertyKey/endpoint to JS as Constants.expoConfig.extra.bivrotha.
-"use strict";
 
 const COLLECTED = [
   // pseudonymous install id and account id, linked to the user, not used for tracking (ATT sense)
-  ["NSPrivacyCollectedDataTypeUserID", ["NSPrivacyCollectedDataTypePurposeAnalytics", "NSPrivacyCollectedDataTypePurposeAppFunctionality"]],
+  [
+    "NSPrivacyCollectedDataTypeUserID",
+    [
+      "NSPrivacyCollectedDataTypePurposeAnalytics",
+      "NSPrivacyCollectedDataTypePurposeAppFunctionality",
+    ],
+  ],
   ["NSPrivacyCollectedDataTypeProductInteraction", ["NSPrivacyCollectedDataTypePurposeAnalytics"]],
   ["NSPrivacyCollectedDataTypeDeviceID", ["NSPrivacyCollectedDataTypePurposeAppFunctionality"]], // push token
 ];
@@ -42,7 +47,11 @@ function withBivrotha(config, props) {
   const ios = { ...(config.ios || {}) };
   ios.privacyManifests = privacyManifest(ios.privacyManifests);
   const extra = { ...(config.extra || {}) };
-  extra.bivrotha = { ...(extra.bivrotha || {}), ...(p.propertyKey ? { propertyKey: p.propertyKey } : {}), ...(p.endpoint ? { endpoint: p.endpoint } : {}) };
+  extra.bivrotha = {
+    ...(extra.bivrotha || {}),
+    ...(p.propertyKey ? { propertyKey: p.propertyKey } : {}),
+    ...(p.endpoint ? { endpoint: p.endpoint } : {}),
+  };
   return { ...config, ios, extra };
 }
 

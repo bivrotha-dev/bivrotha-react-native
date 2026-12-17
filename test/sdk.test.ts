@@ -139,7 +139,8 @@ it.each(shared.cases)("conformance: $name", async ({ steps, expect: want }) => {
   const mk = () => new Bivrotha({ propertyKey: "pk", storage: s, fetch: f, endpoint: "https://e" });
   let c = mk();
   for (const st of steps) {
-    if (st.do === "track") for (let i = 0; i < (st.times ?? 1); i++) await c.track(st.name as string);
+    if (st.do === "track")
+      for (let i = 0; i < (st.times ?? 1); i++) await c.track(st.name as string);
     else if (st.do === "flush") await c.flush();
     else if (st.do === "consent") await c.setConsent(st.state as "granted" | "denied");
     else if (st.do === "net") net = st.state as string;
@@ -159,9 +160,12 @@ it.each(shared.cases)("conformance: $name", async ({ steps, expect: want }) => {
   }
 });
 
-it.each(shared.bucket)("conformance: bucket($salt, $flag, $subject)", ({ salt, flag, subject, value }) => {
-  expect(bucket(salt, flag, subject).toFixed(12)).toBe(value);
-});
+it.each(shared.bucket)(
+  "conformance: bucket($salt, $flag, $subject)",
+  ({ salt, flag, subject, value }) => {
+    expect(bucket(salt, flag, subject).toFixed(12)).toBe(value);
+  },
+);
 
 // Flags ruleset v2, shared with the engine and every SDK: sdk/flags-v2-vectors.json
 const v2 = vectors as unknown as {

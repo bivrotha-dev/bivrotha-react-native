@@ -384,7 +384,10 @@ export class Bivrotha {
   async screen(name: string, attrs: Attrs = {}): Promise<void> {
     const from = this.#screen;
     this.#screen = name;
-    await this.track("screen_view", from ? { screen: name, from, ...attrs } : { screen: name, ...attrs });
+    await this.track(
+      "screen_view",
+      from ? { screen: name, from, ...attrs } : { screen: name, ...attrs },
+    );
   }
 
   async identify(accountId: string): Promise<void> {
@@ -516,7 +519,8 @@ export class Bivrotha {
     )) as { features?: { key: string; value?: number }[] };
     const out: Record<string, number> = {};
     // protojson omits zero-valued doubles
-    for (const f of j.features ?? []) if (patterns.some((p) => globMatch(p, f.key))) out[f.key] = f.value ?? 0;
+    for (const f of j.features ?? [])
+      if (patterns.some((p) => globMatch(p, f.key))) out[f.key] = f.value ?? 0;
     return out;
   }
 
@@ -532,7 +536,11 @@ export class Bivrotha {
     for (const k of Object.keys(body)) if (body[k] === undefined) delete body[k];
     const res = await (this.#o.fetch ?? fetch)(
       `${this.#endpoint}/v1/recommend?k=${encodeURIComponent(this.#o.propertyKey)}`,
-      { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      },
     );
     if (!res.ok) throw new Error(`recommend: status ${res.status}`);
     const j = (await res.json()) as Omit<Recommendations, "items"> & {
@@ -549,7 +557,8 @@ export class Bivrotha {
   /** Re-ranks candidate item ids for this user (`candidateIds` mode); [] without personalization. */
   async recommend(o: { candidateIds: string[]; limit?: number }): Promise<RecItem[]> {
     if (!this.#canPersonalize()) return [];
-    return (await this.recommendations({ candidateIds: o.candidateIds, limit: o.limit ?? 6 })).items;
+    return (await this.recommendations({ candidateIds: o.candidateIds, limit: o.limit ?? 6 }))
+      .items;
   }
 
   /** The id the edge knows this user by: the account id once identified, else the anonymous id. */
@@ -608,5 +617,5 @@ export class Bivrotha {
   }
 }
 
-export { attachLifecycle, attributionFromUrl, screenTracker, setPushToken } from "./lifecycle";
 export type { AppStateLike, LinkingLike } from "./lifecycle";
+export { attachLifecycle, attributionFromUrl, screenTracker, setPushToken } from "./lifecycle";
