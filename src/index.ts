@@ -33,10 +33,26 @@ export interface WireEvent {
   provenance: { sdk: string; sdkVersion: string };
 }
 
+export type FlagValueType = "string" | "boolean" | "number" | "json";
 export interface Variant {
   key: string;
   weight: number;
+  /** Typed payload; absent = the variant key. */
+  value?: unknown;
 }
+export interface Condition {
+  /** `audience`, `environment`, `subject` or `trait.<name>` */
+  attr: string;
+  op: string;
+  value?: unknown;
+}
+export interface Rule {
+  id?: string;
+  conditions?: Condition[];
+  variant?: string;
+  rollout_pct?: number;
+}
+/** Flags ruleset v2 (docs/flags.md); mirrors engine/crates/experiment `Flag`. */
 export interface Flag {
   key: string;
   enabled: boolean;
@@ -44,6 +60,35 @@ export interface Flag {
   variants: Variant[];
   audience?: string | null;
   rollout_pct?: number;
+  type?: FlagValueType;
+  rules?: Rule[];
+  environments?: string[] | null;
+  start_at?: string | null;
+  end_at?: string | null;
+}
+export interface Decision {
+  variant: string;
+  value: unknown;
+  /** True only for a random assignment: one `$exposure` event is due. */
+  exposure: boolean;
+}
+export interface EvalContext {
+  /** Account id once known (sticky across devices), else the anonymous id. */
+  subject?: string | undefined;
+  /** Whether the personalization purpose is granted. */
+  personalization: boolean;
+  segments?: string[] | undefined;
+  traits?: Record<string, unknown> | undefined;
+  environment?: string | undefined;
+  /** Unix ms for the schedule check; omitted = skip it. */
+  now?: number | undefined;
+}
+
+export interface FlagOpts {
+  segments?: string[];
+  /** Person attributes for `trait.<name>` rule conditions. */
+  traits?: Record<string, unknown>;
+  fallback?: string;
 }
 export interface RecItem {
   id: string;
@@ -139,24 +184,100 @@ export function bucket(salt: string, flag: string, subject: string): number {
   return Number(h >> 11n) / 2 ** 53;
 }
 
-/** Pure local evaluation; mirrors the engine. Returns the variant and whether it counts as exposure. */
+const valueOf = (f: Flag, key: string): unknown =>
+  f.variants.find((v) => v.key === key)?.value ?? key;
+
+/** One targeting condition; a missing attribute only satisfies the negative operators. */
+export function matches(c: Condition, ctx: EvalContext): boolean {
+  let actual: unknown;
+  if (c.attr === "audience") actual = ctx.segments ?? [];
+  else if (c.attr === "environment") actual = ctx.environment;
+  else if (c.attr === "subject") actual = ctx.subject ?? "";
+  else if (c.attr.startsWith("trait.")) actual = ctx.traits?.[c.attr.slice(6)];
+  const missing = actual === undefined || actual === null;
+  const list = Array.isArray(c.value) ? c.value : [c.value];
+  const anyIn = (a: unknown) =>
+    Array.isArray(a) ? a.some((x) => list.includes(x)) : list.includes(a);
+  const cmp = (a: unknown): number | null => {
+    const w = c.value;
+    if (typeof a === "number" && typeof w === "number") return a === w ? 0 : a < w ? -1 : 1;
+    if (typeof a === "string" && typeof w === "string") return a === w ? 0 : a < w ? -1 : 1;
+    return null;
+  };
+  switch (c.op) {
+    case "exists":
+      return !missing;
+    case "not_exists":
+      return missing;
+    case "not_in":
+    case "neq":
+      return missing || !anyIn(actual);
+  }
+  if (missing) return false;
+  const o = cmp(actual);
+  switch (c.op) {
+    case "in":
+    case "eq":
+      return anyIn(actual);
+    case "gt":
+      return o !== null && o > 0;
+    case "gte":
+      return o !== null && o >= 0;
+    case "lt":
+      return o !== null && o < 0;
+    case "lte":
+      return o !== null && o <= 0;
+    case "contains":
+      if (typeof actual !== "string") return Array.isArray(actual) && actual.includes(c.value);
+      return typeof c.value === "string" && actual.includes(c.value);
+    default:
+      return false;
+  }
+}
+
+/** Pure local evaluation of ruleset v2; mirrors the engine so server and SDK agree. */
+export function evaluateWith(flag: Flag, ctx: EvalContext): Decision {
+  const decide = (variant: string, exposure: boolean): Decision => ({
+    variant,
+    value: valueOf(flag, variant),
+    exposure,
+  });
+  const def = decide(flag.default_variant, false);
+  const total = flag.variants.reduce((s, v) => s + v.weight, 0);
+  const subject = ctx.subject;
+  if (!ctx.personalization || !flag.enabled || total === 0 || !subject) return def;
+  const envs = flag.environments ?? [];
+  if (envs.length && !(ctx.environment && envs.includes(ctx.environment))) return def;
+  if (ctx.now !== undefined) {
+    const start = flag.start_at ? Date.parse(flag.start_at) : Number.NaN;
+    const end = flag.end_at ? Date.parse(flag.end_at) : Number.NaN;
+    if (ctx.now < start || ctx.now >= end) return def; // NaN compares false: no bound
+  }
+  const split = (pct: number): Decision => {
+    if (bucket("rollout", flag.key, subject) * 100 >= Math.min(100, Math.max(0, pct))) return def;
+    let at = bucket("variant", flag.key, subject) * total;
+    for (const v of flag.variants) {
+      if (at < v.weight) return decide(v.key, true);
+      at -= v.weight;
+    }
+    return def;
+  };
+  for (const r of flag.rules ?? []) {
+    if ((r.conditions ?? []).every((c) => matches(c, ctx)))
+      return r.variant !== undefined ? decide(r.variant, false) : split(r.rollout_pct ?? 100);
+  }
+  if (flag.audience && !(ctx.segments ?? []).includes(flag.audience)) return def;
+  return split(flag.rollout_pct ?? 100);
+}
+
+/** v1 signature kept for callers; `more` adds traits, environment and clock (ruleset v2). */
 export function evaluate(
   flag: Flag,
   subject: string,
   segments: string[] = [],
-): { variant: string; exposure: boolean } {
-  const def = { variant: flag.default_variant, exposure: false };
-  const total = flag.variants.reduce((s, v) => s + v.weight, 0);
-  if (!flag.enabled || total === 0 || !subject) return def;
-  if (flag.audience && !segments.includes(flag.audience)) return def;
-  const pct = Math.min(100, Math.max(0, flag.rollout_pct ?? 100));
-  if (bucket("rollout", flag.key, subject) * 100 >= pct) return def;
-  let at = bucket("variant", flag.key, subject) * total;
-  for (const v of flag.variants) {
-    if (at < v.weight) return { variant: v.key, exposure: true };
-    at -= v.weight;
-  }
-  return def;
+  more: Omit<EvalContext, "subject" | "segments" | "personalization"> = {},
+): Decision {
+  return evaluateWith(flag, { ...more, subject, segments, personalization: true });
 }
 
 /** 'interest.*' style glob: '*' matches any run of characters. */
@@ -187,6 +308,7 @@ export class Bivrotha {
   #sending = false;
   #chain: Promise<unknown> = Promise.resolve();
   #flags: Promise<Record<string, Flag>> | undefined;
+  #env: string | undefined;
   #exposed = new Set<string>();
 
   constructor(o: Options) {
@@ -316,24 +438,54 @@ export class Bivrotha {
     return this.#status === "granted" && this.#personalization;
   }
 
-  /** Variant for `key`, evaluated locally; fails closed to `fallback` without personalization consent. */
-  async variant(key: string, opts: { segments?: string[]; fallback?: string } = {}): Promise<string> {
+  /**
+   * Flag decision for `key`, evaluated locally (ruleset v2: ordered rules, typed values, schedule,
+   * environment). Bucketed by the account id once identified, so the variant follows the person
+   * across devices (FLG-3). Fails closed to `fallback` without personalization consent.
+   */
+  async decision(key: string, opts: FlagOpts = {}): Promise<Decision> {
     const fallback = opts.fallback ?? "control";
-    if (!this.#canPersonalize()) return fallback;
+    const miss: Decision = { variant: fallback, value: fallback, exposure: false };
+    if (!this.#canPersonalize()) return miss;
     let flags: Record<string, Flag>;
     try {
       flags = await this.#loadFlags();
     } catch {
-      return fallback; // a flag read must never crash the app
+      return miss; // a flag read must never crash the app
     }
     const flag = flags[key];
-    if (!flag) return fallback;
-    const d = evaluate(flag, this.subjectId(), opts.segments);
-    if (d.exposure && !this.#exposed.has(key)) {
-      this.#exposed.add(key);
+    if (!flag) return miss;
+    const subject = this.subjectId();
+    const d = evaluateWith(flag, {
+      subject,
+      personalization: true,
+      segments: opts.segments,
+      traits: opts.traits,
+      environment: this.#env,
+      now: Date.now(),
+    });
+    const seen = `${key}\u0000${d.variant}\u0000${subject}`;
+    if (d.exposure && !this.#exposed.has(seen)) {
+      this.#exposed.add(seen);
       await this.track("$exposure", { flag: key, variant: d.variant });
     }
-    return d.exposure ? d.variant : flag.default_variant;
+    return d;
+  }
+
+  /** Variant key for `key`; see decision(). */
+  async variant(key: string, opts: FlagOpts = {}): Promise<string> {
+    return (await this.decision(key, opts)).variant;
+  }
+
+  /** Typed value (FLG-5): `fallback` without consent, for an unknown flag or another type. */
+  async value<T>(key: string, fallback: T, opts: Omit<FlagOpts, "fallback"> = {}): Promise<T> {
+    const miss = "\u0000miss";
+    const d = await this.decision(key, { ...opts, fallback: miss });
+    const v = d.variant === miss ? undefined : d.value;
+    if (v === undefined || v === null) return fallback;
+    if (fallback === null || fallback === undefined) return v as T;
+    const same = Array.isArray(fallback) ? Array.isArray(v) : typeof v === typeof fallback;
+    return same ? (v as T) : fallback;
   }
 
   /** Re-reads the flag document on the next variant() call. */
@@ -343,7 +495,11 @@ export class Bivrotha {
 
   #loadFlags(): Promise<Record<string, Flag>> {
     this.#flags ??= this.#get(`/v1/flags?k=${encodeURIComponent(this.#o.propertyKey)}`)
-      .then((j) => Object.fromEntries(((j as { flags?: Flag[] }).flags ?? []).map((f) => [f.key, f])))
+      .then((j) => {
+        const doc = j as { environment?: string; flags?: Flag[] };
+        this.#env = doc.environment;
+        return Object.fromEntries((doc.flags ?? []).map((f) => [f.key, f]));
+      })
       .catch((e: unknown) => {
         this.#flags = undefined;
         throw e;
