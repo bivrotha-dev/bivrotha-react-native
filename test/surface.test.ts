@@ -104,11 +104,31 @@ describe("personalization surface", () => {
       { id: "a", score: 0 },
     ]);
     expect(e.calls.at(-1)?.body).toEqual({
-      subjectId: c.anonymousId,
-      purpose: "PURPOSE_RECOMMENDATIONS",
+      subject: c.anonymousId,
       candidateIds: ["a", "b"],
       limit: 2,
     });
+  });
+
+  it("recommendations sends the one body, non-personal without personalization", async () => {
+    const e = edge({
+      "/v1/recommend": {
+        recId: "r1",
+        strategy: "trending",
+        items: [{ id: "x", score: 3, reason: { code: "trending" }, title: "Shoe" }],
+      },
+    });
+    const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: e.f, endpoint: "https://e" });
+    expect((await c.recommendations({ slot: "home" })).items).toEqual([]);
+    expect(e.calls).toEqual([]); // no consent: nothing sent
+    await c.setConsent("granted");
+    const out = await c.recommendations({ catalog: "shop", strategy: "similar", itemId: "s1", limit: 4 });
+    expect(out).toEqual({
+      recId: "r1",
+      strategy: "trending",
+      items: [{ id: "x", score: 3, reason: { code: "trending" }, fields: { title: "Shoe" } }],
+    });
+    expect(e.calls.at(-1)?.body).toEqual({ catalog: "shop", strategy: "similar", itemId: "s1", limit: 4 });
   });
 
   it("personalization survives restart and is purged on revoke", async () => {

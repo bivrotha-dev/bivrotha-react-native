@@ -50,6 +50,9 @@ const nav = useNavigationContainerRef();
 const variant = await bvr.variant("checkout_v2", { fallback: "control" }); // local evaluation, one $exposure event
 const interests = await bvr.features(["interest.*"]);                     // { "interest.shoes": 0.7, ... }
 const ranked = await bvr.recommend({ candidateIds: ["l_1", "l_2", "l_3"], limit: 2 });
+// The one recommend body (docs/recommendations.md). Non-personal until personalization is on.
+const recs = await bvr.recommendations({ slot: "home" });
+// recs.recId goes on recommendation_shown / clicked; items carry id, score, reason, fields
 ```
 
 All three fail closed (fallback, `{}`, `[]`) with no network call unless analytics consent is
@@ -78,7 +81,7 @@ emails) are never sent.
 | `setPersonalization(on)`, `personalization` | personalization purpose (persisted while granted) |
 | `track(name, attrs?)`, `screen(name, attrs?)`, `identify(accountId)`, `reset()`, `flush()` | collection |
 | `variant(key, { segments?, fallback? })`, `refreshFlags()` | feature flags |
-| `features(globs)`, `recommend({ candidateIds, limit? })` | profile and recommendations |
+| `features(globs)`, `recommendations(body)`, `recommend({ candidateIds, limit? })` | profile and recommendations (the one recommend body) |
 | `attachLifecycle`, `screenTracker`, `setPushToken`, `attributionFromUrl` | React Native glue |
 | `uuidv7`, `bucket`, `evaluate`, `globMatch` | pure helpers (exported for tests) |
 

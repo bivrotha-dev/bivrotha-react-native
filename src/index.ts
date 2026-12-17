@@ -48,6 +48,47 @@ export interface Flag {
 export interface RecItem {
   id: string;
   score: number;
+  /** "Because you viewed X": `code` (trending, similar, ...), `text`, anchor `itemId`. */
+  reason?: { code?: string; text?: string; itemId?: string };
+  /** Catalog fields as returned (title, url, image, price, currency, ...), when any. */
+  fields?: Record<string, unknown>;
+}
+
+/** The one recommend body (docs/recommendations.md). Every field is optional. */
+export interface RecommendRequest {
+  slot?: string;
+  catalog?: string;
+  strategy?: string;
+  itemId?: string;
+  segmentId?: string;
+  candidateIds?: string[];
+  seenIds?: string[];
+  /** Sent as-is: see docs/recommendations.md section 6. */
+  filters?: Record<string, unknown>;
+  rules?: Record<string, unknown>;
+  limit?: number;
+  purpose?: string;
+  fields?: string[];
+}
+
+/** The recommend response. Send `recId` with recommendation_shown / clicked / converted. */
+export interface Recommendations {
+  recId?: string;
+  strategy?: string;
+  fallback?: string;
+  items: RecItem[];
+}
+
+type RawItem = { id?: string; itemId?: string; score?: number; reason?: RecItem["reason"] };
+
+export function toRecItem(raw: RawItem & Record<string, unknown>): RecItem | null {
+  const { id, itemId, score, reason, ...rest } = raw;
+  const key = id ?? itemId;
+  if (typeof key !== "string") return null;
+  const out: RecItem = { id: key, score: score ?? 0 }; // protojson omits zero doubles
+  if (reason) out.reason = reason;
+  if (Object.keys(rest).length) out.fields = rest;
+  return out;
 }
 
 export const SDK_VERSION = "0.2.0";
@@ -323,25 +364,36 @@ export class Bivrotha {
     return out;
   }
 
-  /** Ranks candidate item ids for this user; [] without personalization consent. */
-  async recommend(o: { candidateIds: string[]; limit?: number }): Promise<RecItem[]> {
-    if (!this.#canPersonalize()) return [];
+  /**
+   * The one recommend body (docs/recommendations.md). Without consent nothing is sent and the result
+   * is empty; with consent but no personalization the subject is left out, so the edge answers
+   * non-personally (trending, then popular).
+   */
+  async recommendations(q: RecommendRequest = {}): Promise<Recommendations> {
+    if (this.#status !== "granted") return { fallback: "no_consent", items: [] };
+    const body: Record<string, unknown> = { ...q };
+    if (this.#personalization) body.subject = this.subjectId();
+    for (const k of Object.keys(body)) if (body[k] === undefined) delete body[k];
     const res = await (this.#o.fetch ?? fetch)(
       `${this.#endpoint}/v1/recommend?k=${encodeURIComponent(this.#o.propertyKey)}`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          subjectId: this.subjectId(),
-          purpose: "PURPOSE_RECOMMENDATIONS",
-          candidateIds: o.candidateIds,
-          limit: o.limit ?? 6,
-        }),
-      },
+      { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
     );
     if (!res.ok) throw new Error(`recommend: status ${res.status}`);
-    const raw = ((await res.json()) as { items?: { itemId: string; score?: number }[] }).items ?? [];
-    return raw.map((i) => ({ id: i.itemId, score: i.score ?? 0 }));
+    const j = (await res.json()) as Omit<Recommendations, "items"> & {
+      items?: (RawItem & Record<string, unknown>)[];
+    };
+    const items = (j.items ?? []).map(toRecItem).filter((i): i is RecItem => i !== null);
+    const out: Recommendations = { items };
+    if (j.recId) out.recId = j.recId;
+    if (j.strategy) out.strategy = j.strategy;
+    if (j.fallback) out.fallback = j.fallback;
+    return out;
+  }
+
+  /** Re-ranks candidate item ids for this user (`candidateIds` mode); [] without personalization. */
+  async recommend(o: { candidateIds: string[]; limit?: number }): Promise<RecItem[]> {
+    if (!this.#canPersonalize()) return [];
+    return (await this.recommendations({ candidateIds: o.candidateIds, limit: o.limit ?? 6 })).items;
   }
 
   /** The id the edge knows this user by: the account id once identified, else the anonymous id. */
