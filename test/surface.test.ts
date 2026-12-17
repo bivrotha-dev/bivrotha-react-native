@@ -240,7 +240,11 @@ describe("lifecycle", () => {
       removed: false,
       addEventListener: (_t, f) => {
         fn = f;
-        return { remove: () => void (a.removed = true) };
+        return {
+          remove: () => {
+            a.removed = true;
+          },
+        };
       },
       emit: (s) => fn?.(s),
     };
