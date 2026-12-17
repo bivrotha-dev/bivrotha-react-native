@@ -7,7 +7,7 @@
     "declaration": true,
     "sourceMap": true,
     "module": "CommonJS",
-    "moduleResolution": "Node10",
+    "moduleResolution": "Bundler",
     "verbatimModuleSyntax": false,
     "target": "ES2020",
     "lib": ["ES2023", "DOM"]
