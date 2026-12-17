@@ -305,7 +305,7 @@ export class Bivrotha {
   #anon = uuidv7();
   #accountId: string | undefined;
   #screen: string | undefined;
-  #sending = false;
+  #flushing: Promise<void> | undefined;
   #chain: Promise<unknown> = Promise.resolve();
   #flags: Promise<Record<string, Flag>> | undefined;
   #env: string | undefined;
@@ -406,27 +406,31 @@ export class Bivrotha {
   }
 
   /** Sends queued batches until empty or a transient failure; at-least-once, eventId dedupes. */
+  /** Sends the queue; a caller during a send waits for it, then sends what it queued since. */
   async flush(): Promise<void> {
-    if (this.#status !== "granted" || this.#sending) return;
-    this.#sending = true;
-    try {
-      for (;;) {
-        const q = await this.#load();
-        if (q.length === 0) return;
-        const batch = q.slice(0, this.#o.batchSize ?? 20);
-        let res: Response;
-        try {
-          res = await this.#post(batch);
-        } catch {
-          return; // offline: keep on disk, retry on next flush
-        }
-        const permanent =
-          res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429;
-        if (!res.ok && !permanent) return;
-        await this.#serial(async () => this.#save((await this.#load()).slice(batch.length)));
+    if (this.#status !== "granted") return;
+    while (this.#flushing) await this.#flushing;
+    this.#flushing = this.#drain().finally(() => {
+      this.#flushing = undefined;
+    });
+    return this.#flushing;
+  }
+
+  async #drain(): Promise<void> {
+    for (;;) {
+      const q = await this.#serial(() => this.#load()); // after every track() already queued
+      if (q.length === 0) return;
+      const batch = q.slice(0, this.#o.batchSize ?? 20);
+      let res: Response;
+      try {
+        res = await this.#post(batch);
+      } catch {
+        return; // offline: keep on disk, retry on next flush
       }
-    } finally {
-      this.#sending = false;
+      const permanent =
+        res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429;
+      if (!res.ok && !permanent) return;
+      await this.#serial(async () => this.#save((await this.#load()).slice(batch.length)));
     }
   }
 
