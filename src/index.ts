@@ -603,7 +603,12 @@ export class Bivrotha {
   /** Profile features matching any glob (e.g. "interest.*"); {} without personalization consent. */
   async features(patterns: string[]): Promise<Record<string, number>> {
     if (!this.#canPersonalize()) return {};
-    const q = `k=${encodeURIComponent(this.#o.propertyKey)}&purpose=personalization`;
+    // Edge filters by repeated `keys` (exact or glob); the local match below is a safety net.
+    const q = [
+      `k=${encodeURIComponent(this.#o.propertyKey)}`,
+      "purpose=personalization",
+      ...patterns.map((p) => `keys=${encodeURIComponent(p)}`),
+    ].join("&");
     const j = (await this.#get(
       `/v1/profiles/${encodeURIComponent(this.subjectId())}/features?${q}`,
     )) as { features?: { key: string; value?: number }[] };
@@ -678,6 +683,39 @@ export class Bivrotha {
     set: (values: Record<string, unknown>) => this.#prefs("PUT", { values }),
     clear: () => this.#prefs("DELETE"),
   };
+
+  /**
+   * Native in-app channel: journey messages sent to "in_app" wait here for the app to show them.
+   * Sending already required the journey's consent purpose, so reading needs only consent (a
+   * stable id). `list` is newest first; `markRead` returns how many changed.
+   */
+  readonly messages = {
+    list: async (o: { limit?: number } = {}): Promise<Record<string, unknown>[]> => {
+      if (this.#status !== "granted") return [];
+      const lim = o.limit ? `&limit=${o.limit}` : "";
+      const j = (await this.#get(
+        `${this.#msgPath()}?k=${encodeURIComponent(this.#o.propertyKey)}${lim}`,
+      )) as { messages?: Record<string, unknown>[] };
+      return j.messages ?? [];
+    },
+    markRead: async (ids: string[]): Promise<number> => {
+      if (this.#status !== "granted" || ids.length === 0) return 0;
+      const res = await (this.#o.fetch ?? fetch)(
+        `${this.#endpoint}${this.#msgPath()}/read?k=${encodeURIComponent(this.#o.propertyKey)}`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", ...this.#visitorHeaders() },
+          body: JSON.stringify({ ids: ids.slice(0, 100) }),
+        },
+      );
+      if (!res.ok) throw new Error(`messages: status ${res.status}`);
+      return ((await res.json()) as { read?: number }).read ?? 0;
+    },
+  };
+
+  #msgPath(): string {
+    return ROUTES.messages.replace("{subject}", encodeURIComponent(this.subjectId()));
+  }
 
   async #prefs(method: string, body?: unknown): Promise<Record<string, unknown> | null> {
     if (this.#status !== "granted") return null;

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import vectors from "../../flags-v2-vectors.json" with { type: "json" };
-import conformance from "../mobile-conformance.json" with { type: "json" };
+import whole from "../../conformance.json" with { type: "json" };
 import {
   Bivrotha,
   bucket,
@@ -107,9 +107,9 @@ it("identify scopes later events to the account", async () => {
   expect(ev?.subject?.propertyIdScoped).toMatch(/^[0-9a-f-]{36}$/);
 });
 
-// The one mobile suite, shared with swift, kotlin, flutter and unity: sdk/react-native/mobile-conformance.json
+// The mobile section of the one conformance file, shared with every mobile SDK: sdk/conformance.json
 type Step = { do: string; name?: string; state?: string; times?: number };
-const shared = conformance as unknown as {
+const shared = whole.mobile as unknown as {
   invariants: { eventId: string; purpose: string; schemaVersion: number };
   bucket: { salt: string; flag: string; subject: string; value: string }[];
   cases: {

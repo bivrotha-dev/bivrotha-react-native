@@ -139,7 +139,7 @@ describe("personalization surface", () => {
     await c.identify("acct-1");
     expect(await c.features(["interest.*"])).toEqual({ "interest.shoes": 0.7, "interest.bags": 0 });
     expect(e.calls.at(-1)?.url).toBe(
-      "https://e/v1/profiles/acct-1/features?k=pk&purpose=personalization",
+      "https://e/v1/profiles/acct-1/features?k=pk&purpose=personalization&keys=interest.*",
     );
   });
 
