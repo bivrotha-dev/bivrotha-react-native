@@ -6,6 +6,7 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- `alias`, `group` (`$group_id` on later events), `refreshConfig` / `config` with the remote kill switch, `profile`, `preferences.get/set/clear`, and `maxAccountsPerDevice` (shared-device cap, default 3).
 - `recommendations(body)` sends the one recommend body and returns `{recId, strategy, fallback, items}`; items carry `reason` and catalog `fields`.
 - Flags ruleset v2: `decision`, `value` and `traits` on `variant` (typed values, ordered rules, environments, schedules); `evaluateWith`, `matches`. Rule-served variants are now returned (they were replaced by the default). Exposure is deduped per flag, variant and subject. Pinned to the engine by `sdk/flags-v2-vectors.json`.
 
