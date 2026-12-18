@@ -182,7 +182,7 @@ it.each(v2.cases)("flags v2: $name", (c) => {
 
 it("alias, group ($group_id), kill switch, account cap, profile and preferences", async () => {
   const s = mem();
-  const calls: { url: string; method: string; body?: string }[] = [];
+  const calls: { url: string; method: string; body?: string | undefined }[] = [];
   let cfg: Record<string, unknown> = { maxAccountsPerDevice: 2 };
   const f: typeof fetch = async (u, init) => {
     const url = String(u);
