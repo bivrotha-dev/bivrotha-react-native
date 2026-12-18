@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import vectors from "../../flags-v2-vectors.json" with { type: "json" };
 import whole from "../../conformance.json" with { type: "json" };
+import vectors from "../../flags-v2-vectors.json" with { type: "json" };
 import {
   Bivrotha,
   bucket,

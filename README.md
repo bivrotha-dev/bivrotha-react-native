@@ -90,7 +90,7 @@ emails) are never sent.
 | `refreshConfig()`, `config`                                                                       | `GET /v1/sdk-config`; `enabled: false` is the kill switch |
 | `profile({ include?, keys?, explain? })`                                                          | `GET /v1/profiles/{subject}` (personalization consent)    |
 | `preferences.get()`, `.set(values)`, `.clear()`                                                   | `/v1/profiles/{subject}/preferences` (analytics consent)  |
-| `messages.list({ limit })`, `messages.markRead(ids)` | `/v1/profiles/{subject}/messages[/read]` | in-app journey messages; analytics consent is enough |
+| `messages.list({ limit })`, `messages.markRead(ids)`                                              | `/v1/profiles/{subject}/messages[/read]`                  | in-app journey messages; analytics consent is enough |
 | `maxAccountsPerDevice` option (default 3)                                                         | shared devices: past the cap, a fresh anonymous id        |
 | `variant(key, { segments?, fallback? })`, `refreshFlags()`                                        | feature flags                                             |
 | `features(globs)`, `recommendations(body)`, `recommend({ candidateIds, limit? })`                 | profile and recommendations (the one recommend body)      |
