@@ -15,4 +15,9 @@ export const ROUTES = {
   visitorTokens: "/v1/visitor-tokens",
   profileChanges: "/v1/profiles/changes",
   profileChangesStream: "/v1/profiles/changes/stream",
+  preferenceHistory: "/v1/profiles/{subject}/preferences/history",
+  alias: "/v1/alias",
+  eventFate: "/v1/events/{id}",
+  group: "/v1/groups/{group}",
+  messages: "/v1/profiles/{subject}/messages",
 } as const;
