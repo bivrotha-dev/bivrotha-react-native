@@ -762,7 +762,9 @@ export class Bivrotha {
       purposes: ["PURPOSE_ANALYTICS"],
       context,
       attributes:
-        this.#groupId !== undefined && eventName !== "consent.revoke" && !("$group_id" in attributes)
+        this.#groupId !== undefined &&
+        eventName !== "consent.revoke" &&
+        !("$group_id" in attributes)
           ? { ...attributes, $group_id: this.#groupId }
           : attributes,
       provenance: { sdk: "bivrotha-react-native", sdkVersion: SDK_VERSION },

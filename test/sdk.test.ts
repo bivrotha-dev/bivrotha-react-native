@@ -192,7 +192,13 @@ it("alias, group ($group_id), kill switch, account cap, profile and preferences"
     if (url.includes("/v1/profiles/")) return new Response('{"known":true}');
     return new Response("{}");
   };
-  const c = new Bivrotha({ propertyKey: "pk", storage: s, fetch: f, endpoint: "https://e", batchSize: 1 });
+  const c = new Bivrotha({
+    propertyKey: "pk",
+    storage: s,
+    fetch: f,
+    endpoint: "https://e",
+    batchSize: 1,
+  });
   await c.setConsent("granted");
   await c.refreshConfig();
   const first = c.anonymousId;
@@ -203,8 +209,13 @@ it("alias, group ($group_id), kill switch, account cap, profile and preferences"
   expect(c.anonymousId).toBe(first);
   await c.identify("a3"); // third account on a cap of 2: fresh anonymous id
   expect(c.anonymousId).not.toBe(first);
-  const sent = calls.filter((x) => x.url.includes("/v1/batch")).map((x) => JSON.parse(x.body ?? "{}"));
-  const ev = sent.flatMap((b) => b.events) as { eventName: string; attributes: Record<string, unknown> }[];
+  const sent = calls
+    .filter((x) => x.url.includes("/v1/batch"))
+    .map((x) => JSON.parse(x.body ?? "{}"));
+  const ev = sent.flatMap((b) => b.events) as {
+    eventName: string;
+    attributes: Record<string, unknown>;
+  }[];
   expect(ev.find((e) => e.eventName === "alias")?.attributes.previousId).toBe("old-anon");
   expect(ev.find((e) => e.eventName === "identify")?.attributes.$group_id).toBe("acme");
   expect(await c.profile()).toBeNull(); // no personalization yet
