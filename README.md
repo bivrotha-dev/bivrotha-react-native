@@ -86,6 +86,11 @@ emails) are never sent.
 | `setConsent(s)`, `consent`                                                                        | analytics consent: `"unknown" \| "granted" \| "denied"` |
 | `setPersonalization(on)`, `personalization`                                                       | personalization purpose (persisted while granted)       |
 | `track(name, attrs?)`, `screen(name, attrs?)`, `identify(accountId)`, `reset()`, `flush()`        | collection                                              |
+| `alias(previousId)`, `group(id, traits?)`                                                         | alias and group (`$group_id` on later events)           |
+| `refreshConfig()`, `config`                                                                       | `GET /v1/sdk-config`; `enabled: false` is the kill switch |
+| `profile({ include?, keys?, explain? })`                                                          | `GET /v1/profiles/{subject}` (personalization consent)  |
+| `preferences.get()`, `.set(values)`, `.clear()`                                                   | `/v1/profiles/{subject}/preferences` (analytics consent) |
+| `maxAccountsPerDevice` option (default 3)                                                         | shared devices: past the cap, a fresh anonymous id      |
 | `variant(key, { segments?, fallback? })`, `refreshFlags()`                                        | feature flags                                           |
 | `features(globs)`, `recommendations(body)`, `recommend({ candidateIds, limit? })`                 | profile and recommendations (the one recommend body)    |
 | `attachLifecycle`, `screenTracker`, `setPushToken`, `attributionFromUrl`                          | React Native glue                                       |

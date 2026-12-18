@@ -179,3 +179,44 @@ it.each(v2.bucket)("flags v2: bucket($salt, $flag, $subject)", (b) => {
 it.each(v2.cases)("flags v2: $name", (c) => {
   expect(evaluateWith(v2.flags.find((f) => f.key === c.flag) as Flag, c.ctx)).toEqual(c.expect);
 });
+
+it("alias, group ($group_id), kill switch, account cap, profile and preferences", async () => {
+  const s = mem();
+  const calls: { url: string; method: string; body?: string }[] = [];
+  let cfg: Record<string, unknown> = { maxAccountsPerDevice: 2 };
+  const f: typeof fetch = async (u, init) => {
+    const url = String(u);
+    calls.push({ url, method: init?.method ?? "GET", body: init?.body as string | undefined });
+    if (url.includes("/v1/sdk-config")) return new Response(JSON.stringify(cfg));
+    if (url.includes("/preferences")) return new Response('{"values":{"tone":"short"}}');
+    if (url.includes("/v1/profiles/")) return new Response('{"known":true}');
+    return new Response("{}");
+  };
+  const c = new Bivrotha({ propertyKey: "pk", storage: s, fetch: f, endpoint: "https://e", batchSize: 1 });
+  await c.setConsent("granted");
+  await c.refreshConfig();
+  const first = c.anonymousId;
+  await c.alias("old-anon");
+  await c.group("acme", { plan: "pro" });
+  await c.identify("a1");
+  await c.identify("a2");
+  expect(c.anonymousId).toBe(first);
+  await c.identify("a3"); // third account on a cap of 2: fresh anonymous id
+  expect(c.anonymousId).not.toBe(first);
+  const sent = calls.filter((x) => x.url.includes("/v1/batch")).map((x) => JSON.parse(x.body ?? "{}"));
+  const ev = sent.flatMap((b) => b.events) as { eventName: string; attributes: Record<string, unknown> }[];
+  expect(ev.find((e) => e.eventName === "alias")?.attributes.previousId).toBe("old-anon");
+  expect(ev.find((e) => e.eventName === "identify")?.attributes.$group_id).toBe("acme");
+  expect(await c.profile()).toBeNull(); // no personalization yet
+  await c.setPersonalization(true);
+  expect(await c.profile({ explain: true })).toEqual({ known: true });
+  expect(calls.at(-1)?.url).toContain("explain=1");
+  expect(await c.preferences.set({ tone: "short" })).toEqual({ values: { tone: "short" } });
+  expect(calls.at(-1)?.method).toBe("PUT");
+  cfg = { enabled: false };
+  await c.refreshConfig();
+  const n = calls.length;
+  await c.track("x");
+  await c.flush();
+  expect(calls.length).toBe(n);
+});

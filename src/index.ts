@@ -1,3 +1,5 @@
+import { ROUTES } from "./routes.gen";
+
 // Zero-dependency mobile client. React Native supplies fetch; persistence is any
 // AsyncStorage-shaped object (pass @react-native-async-storage/async-storage or similar).
 // App lifecycle, screens, deep links and push tokens live in ./lifecycle (pass RN modules in).
@@ -19,6 +21,19 @@ export interface Options {
   locale?: string;
   fetch?: typeof fetch;
   now?: () => number;
+  /**
+   * Shared-device protection (ID-4): at most this many accounts are linked to one anonymous id.
+   * An account beyond the cap gets a fresh anonymous id first. 0 = no cap. Default 3; a remote
+   * `maxAccountsPerDevice` in GET /v1/sdk-config wins.
+   */
+  maxAccountsPerDevice?: number;
+}
+
+/** GET ${ROUTES.sdkConfig}. `enabled: false` is the kill switch. */
+export interface RemoteConfig {
+  enabled?: boolean;
+  maxAccountsPerDevice?: number;
+  [k: string]: unknown;
 }
 
 export interface WireEvent {
@@ -143,6 +158,7 @@ export const SDK_VERSION = "0.2.0";
 const QKEY = "bvr_q";
 const AKEY = "bvr_aid";
 const PKEY = "bvr_pz";
+const ACKEY = "bvr_acc";
 
 function rand16(): Uint8Array {
   const b = new Uint8Array(16);
@@ -313,6 +329,8 @@ export class Bivrotha {
   #flags: Promise<Record<string, Flag>> | undefined;
   #env: string | undefined;
   #exposed = new Set<string>();
+  #groupId: string | undefined;
+  #cfg: RemoteConfig = {};
 
   constructor(o: Options) {
     this.#o = o;
@@ -351,6 +369,7 @@ export class Bivrotha {
       await this.#o.storage.removeItem(QKEY);
       await this.#o.storage.removeItem(AKEY);
       await this.#o.storage.removeItem(PKEY);
+      await this.#o.storage.removeItem(ACKEY);
       // revoke notice carries no profile data and is never stored
       await this.#post([this.#make("consent.revoke", {})]).catch(() => {});
     }
@@ -369,6 +388,7 @@ export class Bivrotha {
 
   async track(name: string, attrs: Attrs = {}): Promise<void> {
     if (this.#status === "denied") return;
+    if (this.#cfg.enabled === false) return; // remote kill switch: not even held
     const e = this.#make(name, attrs);
     const max = this.#o.maxQueue ?? 500;
     if (this.#status === "unknown") {
@@ -394,12 +414,69 @@ export class Bivrotha {
   }
 
   async identify(accountId: string): Promise<void> {
+    if (accountId !== this.#accountId) await this.#deviceAccount(accountId);
     this.#accountId = accountId;
     await this.track("identify");
   }
 
+  /** Accounts linked to this device; past the cap the device gets a fresh anonymous id (ID-4). */
+  async #deviceAccount(id: string): Promise<void> {
+    const granted = this.#status === "granted";
+    let list: string[] = [];
+    try {
+      const saved = granted ? JSON.parse((await this.#o.storage.getItem(ACKEY)) ?? "[]") : [];
+      if (Array.isArray(saved)) list = saved.filter((x): x is string => typeof x === "string");
+    } catch {
+      // corrupt: start over
+    }
+    if (list.includes(id)) return;
+    const cap = this.#cfg.maxAccountsPerDevice ?? this.#o.maxAccountsPerDevice ?? 3;
+    if (cap > 0 && list.length >= cap) {
+      this.#anon = uuidv7();
+      this.#flags = undefined;
+      this.#exposed.clear();
+      if (granted) await this.#o.storage.setItem(AKEY, this.#anon);
+      list = list.slice(list.length - cap + 1); // forget the oldest so the list stays at the cap
+    }
+    list.push(id);
+    if (granted) await this.#o.storage.setItem(ACKEY, JSON.stringify(list));
+  }
+
+  /** Links a previous id (for example the pre-login anonymous id) to the current subject. */
+  async alias(previousId: string): Promise<void> {
+    await this.track("alias", { previousId });
+  }
+
+  /** Associates the user with a group (company, store, team); later events carry `$group_id`. */
+  async group(id: string, traits: Attrs = {}): Promise<void> {
+    this.#groupId = id;
+    await this.track("group", { ...traits, groupId: id });
+  }
+
+  /**
+   * Fetches the property's remote SDK config (GET /v1/sdk-config). `enabled: false` is the kill
+   * switch: the queue is purged and nothing is tracked until a later config re-enables it.
+   */
+  async refreshConfig(): Promise<RemoteConfig> {
+    const j = (await this.#get(
+      `${ROUTES.sdkConfig}?k=${encodeURIComponent(this.#o.propertyKey)}`,
+    )) as RemoteConfig;
+    this.#cfg = j && typeof j === "object" ? j : {};
+    if (this.#cfg.enabled === false) {
+      this.#mem = [];
+      await this.#serial(() => this.#o.storage.removeItem(QKEY));
+    }
+    return this.#cfg;
+  }
+
+  /** The last remote config fetched by refreshConfig(). */
+  get config(): RemoteConfig {
+    return this.#cfg;
+  }
+
   async reset(): Promise<void> {
     this.#accountId = undefined;
+    this.#groupId = undefined;
     this.#anon = uuidv7();
     this.#mem = [];
     this.#flags = undefined;
@@ -504,7 +581,7 @@ export class Bivrotha {
   }
 
   #loadFlags(): Promise<Record<string, Flag>> {
-    this.#flags ??= this.#get(`/v1/flags?k=${encodeURIComponent(this.#o.propertyKey)}`)
+    this.#flags ??= this.#get(`${ROUTES.flags}?k=${encodeURIComponent(this.#o.propertyKey)}`)
       .then((j) => {
         const doc = j as { environment?: string; flags?: Flag[] };
         this.#env = doc.environment;
@@ -542,7 +619,7 @@ export class Bivrotha {
     if (this.#personalization) body.subject = this.subjectId();
     for (const k of Object.keys(body)) if (body[k] === undefined) delete body[k];
     const res = await (this.#o.fetch ?? fetch)(
-      `${this.#endpoint}/v1/recommend?k=${encodeURIComponent(this.#o.propertyKey)}`,
+      `${this.#endpoint}${ROUTES.recommend}?k=${encodeURIComponent(this.#o.propertyKey)}`,
       {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -568,6 +645,47 @@ export class Bivrotha {
       .items;
   }
 
+  /**
+   * The user's profile document (GET /v1/profiles/{subject}); only granted purposes, never
+   * identifiers. Null without personalization consent.
+   */
+  async profile(
+    o: { include?: string[]; keys?: string[]; explain?: boolean } = {},
+  ): Promise<Record<string, unknown> | null> {
+    if (!this.#canPersonalize()) return null;
+    const q = [`k=${encodeURIComponent(this.#o.propertyKey)}`, "purpose=personalization"];
+    if (o.include?.length) q.push(`include=${encodeURIComponent(o.include.join(","))}`);
+    if (o.keys?.length) q.push(`keys=${encodeURIComponent(o.keys.join(","))}`);
+    if (o.explain) q.push("explain=1");
+    return (await this.#get(
+      `/v1/profiles/${encodeURIComponent(this.subjectId())}?${q.join("&")}`,
+    )) as Record<string, unknown>;
+  }
+
+  /**
+   * The user's stated preferences. A person can always see, set and clear what they told us, so
+   * only analytics consent (a stable id) is needed, not personalization. `set` with null clears
+   * one key. Null before consent.
+   */
+  readonly preferences = {
+    get: () => this.#prefs("GET"),
+    set: (values: Record<string, unknown>) => this.#prefs("PUT", { values }),
+    clear: () => this.#prefs("DELETE"),
+  };
+
+  async #prefs(method: string, body?: unknown): Promise<Record<string, unknown> | null> {
+    if (this.#status !== "granted") return null;
+    const path = `/v1/profiles/${encodeURIComponent(this.subjectId())}/preferences`;
+    const res = await (this.#o.fetch ?? fetch)(
+      `${this.#endpoint}${path}?k=${encodeURIComponent(this.#o.propertyKey)}`,
+      body
+        ? { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) }
+        : { method },
+    );
+    if (!res.ok) throw new Error(`preferences: status ${res.status}`);
+    return (await res.json()) as Record<string, unknown>;
+  }
+
   /** The id the edge knows this user by: the account id once identified, else the anonymous id. */
   subjectId(): string {
     return this.#accountId ?? this.#anon;
@@ -581,7 +699,7 @@ export class Bivrotha {
 
   #post(events: WireEvent[]): Promise<Response> {
     const f = this.#o.fetch ?? fetch;
-    return f(`${this.#endpoint}/v1/batch?k=${encodeURIComponent(this.#o.propertyKey)}`, {
+    return f(`${this.#endpoint}${ROUTES.batch}?k=${encodeURIComponent(this.#o.propertyKey)}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ events }),
@@ -618,7 +736,10 @@ export class Bivrotha {
       // the edge rejects events without a purpose; events only leave after analytics consent
       purposes: ["PURPOSE_ANALYTICS"],
       context,
-      attributes,
+      attributes:
+        this.#groupId !== undefined && eventName !== "consent.revoke" && !("$group_id" in attributes)
+          ? { ...attributes, $group_id: this.#groupId }
+          : attributes,
       provenance: { sdk: "bivrotha-react-native", sdkVersion: SDK_VERSION },
     };
   }
