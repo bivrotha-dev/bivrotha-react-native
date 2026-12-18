@@ -257,7 +257,9 @@ it.each((whole as unknown as { lookalike: { cases: LookalikeCase[] } }).lookalik
       c.call.op === "lookalike"
         ? bv.lookalike(c.call.context, c.call.options)
         : bv.lookalikeScore(c.call.seed ?? "", c.call.options);
-    if (c.error) {
+    // publishable keys never name a known user: the SDK refuses accountId before any request
+    const known = JSON.stringify(c.call.options ?? {}).includes('"accountId"');
+    if (c.error || known) {
       await expect(run()).rejects.toThrow();
       expect(seen).toEqual([]);
       return;

@@ -320,6 +320,14 @@ export function globMatch(pattern: string, s: string): boolean {
  * Flags, profile features and recommendations additionally need the personalization
  * purpose (setPersonalization(true)); without it they fail closed with no network call.
  */
+// A publishable key may not ask about a known user: the edge refuses it, so fail before any request.
+function browserSubject(s: unknown): void {
+  if (s && typeof s === "object" && "accountId" in s)
+    throw new Error(
+      "lookalike: accountId needs a server key; apps may name only this install's anonymous id",
+    );
+}
+
 export class Bivrotha {
   #o: Options;
   #endpoint: string;
@@ -652,18 +660,21 @@ export class Bivrotha {
   /**
    * What users like this one went on to do (POST /v1/lookalike, docs/lookalikes.md): aggregates
    * over >= 50 similar past users, never ids. Nothing is attached for you: pass `subject` and the
-   * consent state yourself; without them it is an anonymous, context-only query.
+   * consent state yourself; without them it is an anonymous, context-only query. An app holds a
+   * publishable key, so `subject` may name only this install's anonymous id (sent with the visitor
+   * token); a known account needs your server's secret key.
    */
   async lookalike(
     context?: Record<string, unknown>,
     o: {
-      subject?: { anonymousId?: string; accountId?: string } | null;
+      subject?: { anonymousId?: string } | null;
       consent?: { purposes: string[] } | null;
       scope?: "site" | "network" | "auto";
       outcomes?: string[];
       explain?: boolean;
     } = {},
   ): Promise<Record<string, unknown>> {
+    browserSubject(o.subject);
     return this.#postJson(ROUTES.lookalike, { ...o, context }, "lookalike");
   }
 
@@ -671,11 +682,12 @@ export class Bivrotha {
   async lookalikeScore(
     seed: string,
     o: {
-      subject?: { anonymousId?: string; accountId?: string } | null;
+      subject?: { anonymousId?: string } | null;
       context?: Record<string, unknown> | null;
     } = {},
   ): Promise<Record<string, unknown>> {
     if (!seed) throw new Error("lookalikeScore: seed is required");
+    browserSubject(o.subject);
     return this.#postJson(ROUTES.lookalikeScore, { seed, ...o }, "lookalikeScore");
   }
 
@@ -685,7 +697,7 @@ export class Bivrotha {
       `${this.#endpoint}${route}?k=${encodeURIComponent(this.#o.propertyKey)}`,
       {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...this.#visitorHeaders() },
         body: JSON.stringify(body),
       },
     );
