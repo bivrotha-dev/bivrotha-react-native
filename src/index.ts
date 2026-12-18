@@ -1,3 +1,5 @@
+import { ROUTES } from "./routes.gen";
+
 // Zero-dependency mobile client. React Native supplies fetch; persistence is any
 // AsyncStorage-shaped object (pass @react-native-async-storage/async-storage or similar).
 // App lifecycle, screens, deep links and push tokens live in ./lifecycle (pass RN modules in).
@@ -27,7 +29,7 @@ export interface Options {
   maxAccountsPerDevice?: number;
 }
 
-/** GET /v1/sdk-config. `enabled: false` is the kill switch. */
+/** GET ${ROUTES.sdkConfig}. `enabled: false` is the kill switch. */
 export interface RemoteConfig {
   enabled?: boolean;
   maxAccountsPerDevice?: number;
@@ -457,7 +459,7 @@ export class Bivrotha {
    */
   async refreshConfig(): Promise<RemoteConfig> {
     const j = (await this.#get(
-      `/v1/sdk-config?k=${encodeURIComponent(this.#o.propertyKey)}`,
+      `${ROUTES.sdkConfig}?k=${encodeURIComponent(this.#o.propertyKey)}`,
     )) as RemoteConfig;
     this.#cfg = j && typeof j === "object" ? j : {};
     if (this.#cfg.enabled === false) {
@@ -579,7 +581,7 @@ export class Bivrotha {
   }
 
   #loadFlags(): Promise<Record<string, Flag>> {
-    this.#flags ??= this.#get(`/v1/flags?k=${encodeURIComponent(this.#o.propertyKey)}`)
+    this.#flags ??= this.#get(`${ROUTES.flags}?k=${encodeURIComponent(this.#o.propertyKey)}`)
       .then((j) => {
         const doc = j as { environment?: string; flags?: Flag[] };
         this.#env = doc.environment;
@@ -617,7 +619,7 @@ export class Bivrotha {
     if (this.#personalization) body.subject = this.subjectId();
     for (const k of Object.keys(body)) if (body[k] === undefined) delete body[k];
     const res = await (this.#o.fetch ?? fetch)(
-      `${this.#endpoint}/v1/recommend?k=${encodeURIComponent(this.#o.propertyKey)}`,
+      `${this.#endpoint}${ROUTES.recommend}?k=${encodeURIComponent(this.#o.propertyKey)}`,
       {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -697,7 +699,7 @@ export class Bivrotha {
 
   #post(events: WireEvent[]): Promise<Response> {
     const f = this.#o.fetch ?? fetch;
-    return f(`${this.#endpoint}/v1/batch?k=${encodeURIComponent(this.#o.propertyKey)}`, {
+    return f(`${this.#endpoint}${ROUTES.batch}?k=${encodeURIComponent(this.#o.propertyKey)}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ events }),
