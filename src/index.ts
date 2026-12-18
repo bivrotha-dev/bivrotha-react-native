@@ -649,6 +649,50 @@ export class Bivrotha {
     return out;
   }
 
+  /**
+   * What users like this one went on to do (POST /v1/lookalike, docs/lookalikes.md): aggregates
+   * over >= 50 similar past users, never ids. Nothing is attached for you: pass `subject` and the
+   * consent state yourself; without them it is an anonymous, context-only query.
+   */
+  async lookalike(
+    context?: Record<string, unknown>,
+    o: {
+      subject?: { anonymousId?: string; accountId?: string } | null;
+      consent?: { purposes: string[] } | null;
+      scope?: "site" | "network" | "auto";
+      outcomes?: string[];
+      explain?: boolean;
+    } = {},
+  ): Promise<Record<string, unknown>> {
+    return this.#postJson(ROUTES.lookalike, { ...o, context }, "lookalike");
+  }
+
+  /** Similarity to a seed (segment, audience, list, `best_customers`): `{ score, percentile }`. */
+  async lookalikeScore(
+    seed: string,
+    o: {
+      subject?: { anonymousId?: string; accountId?: string } | null;
+      context?: Record<string, unknown> | null;
+    } = {},
+  ): Promise<Record<string, unknown>> {
+    if (!seed) throw new Error("lookalikeScore: seed is required");
+    return this.#postJson(ROUTES.lookalikeScore, { seed, ...o }, "lookalikeScore");
+  }
+
+  async #postJson(route: string, fields: Record<string, unknown>, what: string) {
+    const body = Object.fromEntries(Object.entries(fields).filter(([, v]) => v != null));
+    const res = await (this.#o.fetch ?? fetch)(
+      `${this.#endpoint}${route}?k=${encodeURIComponent(this.#o.propertyKey)}`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      },
+    );
+    if (!res.ok) throw new Error(`${what}: status ${res.status}`);
+    return (await res.json()) as Record<string, unknown>;
+  }
+
   /** Re-ranks candidate item ids for this user (`candidateIds` mode); [] without personalization. */
   async recommend(o: { candidateIds: string[]; limit?: number }): Promise<RecItem[]> {
     if (!this.#canPersonalize()) return [];
