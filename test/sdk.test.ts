@@ -231,3 +231,40 @@ it("alias, group ($group_id), kill switch, account cap, profile and preferences"
   await c.flush();
   expect(calls.length).toBe(n);
 });
+
+type LookalikeCase = {
+  name: string;
+  call: { op: string; seed?: string; context?: Record<string, unknown>; options?: object };
+  request?: unknown;
+  response?: unknown;
+  result?: unknown;
+  error?: boolean;
+};
+it.each((whole as unknown as { lookalike: { cases: LookalikeCase[] } }).lookalike.cases)(
+  "conformance lookalike: $name",
+  async (c) => {
+    const seen: unknown[] = [];
+    const f: typeof fetch = async (u, init) => {
+      seen.push({
+        method: init?.method,
+        path: new URL(String(u)).pathname,
+        body: JSON.parse(String(init?.body)),
+      });
+      return new Response(JSON.stringify(c.response ?? {}));
+    };
+    const bv = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: f, endpoint: "https://e" });
+    const run = () =>
+      c.call.op === "lookalike"
+        ? bv.lookalike(c.call.context, c.call.options)
+        : bv.lookalikeScore(c.call.seed ?? "", c.call.options);
+    // publishable keys never name a known user: the SDK refuses accountId before any request
+    const known = JSON.stringify(c.call.options ?? {}).includes('"accountId"');
+    if (c.error || known) {
+      await expect(run()).rejects.toThrow();
+      expect(seen).toEqual([]);
+      return;
+    }
+    expect(await run()).toEqual(c.result);
+    expect(seen).toEqual([c.request]);
+  },
+);
