@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import vectors from "../../flags-v2-vectors.json" with { type: "json" };
+import vectors from "../testdata/flags-v2-vectors.json" with { type: "json" };
 import conformance from "../mobile-conformance.json" with { type: "json" };
 import {
   Bivrotha,
