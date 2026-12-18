@@ -14,6 +14,11 @@ export interface Storage {
 
 export interface Options {
   propertyKey: string;
+  /**
+   * Visitor token (PRO-6) your server minted for this app's anonymous id (POST /v1/visitor-tokens);
+   * sent as X-Bivrotha-Visitor on profile, preference and feature reads. See setVisitorToken().
+   */
+  visitorToken?: string;
   endpoint?: string;
   storage: Storage;
   batchSize?: number;
@@ -323,6 +328,7 @@ export class Bivrotha {
   #mem: WireEvent[] = [];
   #anon = uuidv7();
   #accountId: string | undefined;
+  #visitorToken: string | undefined;
   #screen: string | undefined;
   #flushing: Promise<void> | undefined;
   #chain: Promise<unknown> = Promise.resolve();
@@ -679,11 +685,28 @@ export class Bivrotha {
     const res = await (this.#o.fetch ?? fetch)(
       `${this.#endpoint}${path}?k=${encodeURIComponent(this.#o.propertyKey)}`,
       body
-        ? { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) }
-        : { method },
+        ? {
+            method,
+            headers: { "content-type": "application/json", ...this.#visitorHeaders() },
+            body: JSON.stringify(body),
+          }
+        : { method, headers: this.#visitorHeaders() },
     );
     if (!res.ok) throw new Error(`preferences: status ${res.status}`);
     return (await res.json()) as Record<string, unknown>;
+  }
+
+  /**
+   * Sets the visitor token your server minted for `anonymousId` (POST /v1/visitor-tokens). The edge
+   * refuses profile, preference and feature calls from a public key without one.
+   */
+  setVisitorToken(token: string | undefined): void {
+    this.#visitorToken = token;
+  }
+
+  #visitorHeaders(): Record<string, string> {
+    const t = this.#visitorToken ?? this.#o.visitorToken;
+    return t ? { "X-Bivrotha-Visitor": t } : {};
   }
 
   /** The id the edge knows this user by: the account id once identified, else the anonymous id. */
@@ -692,7 +715,9 @@ export class Bivrotha {
   }
 
   async #get(path: string): Promise<unknown> {
-    const res = await (this.#o.fetch ?? fetch)(`${this.#endpoint}${path}`);
+    const res = await (this.#o.fetch ?? fetch)(`${this.#endpoint}${path}`, {
+      headers: this.#visitorHeaders(),
+    });
     if (!res.ok) throw new Error(`${path.split("?")[0]}: status ${res.status}`);
     return res.json();
   }

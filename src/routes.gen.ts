@@ -12,4 +12,5 @@ export const ROUTES = {
   profile: "/v1/profiles/{subject}",
   profileFeatures: "/v1/profiles/{subject}/features",
   profilePreferences: "/v1/profiles/{subject}/preferences",
+  visitorTokens: "/v1/visitor-tokens",
 } as const;
