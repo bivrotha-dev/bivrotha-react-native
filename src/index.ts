@@ -183,6 +183,12 @@ export interface Options {
    * reads return real data. Init option only (no environment variable on a device).
    */
   test?: boolean;
+  /**
+   * Called when the edge refuses the visitor token as expired or revoked (403 `visitor_token_invalid`
+   * or `visitor_token_revoked`): mint a new one on your server and return it. The SDK keeps it (as
+   * setVisitorToken does) and retries the call once. Return undefined, or the same token, to give up.
+   */
+  onVisitorTokenExpired?: () => Promise<string | undefined> | string | undefined;
   /** Edge base URL. Default https://edge.bivrotha.com. A remote `endpoint` (regional host) wins. */
   endpoint?: string;
   /** Regional edge host (`edge-<region>.bivrotha.com`). `endpoint`, a remote `endpoint` and `proxy` win. */
@@ -1184,6 +1190,18 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   }
 
   async reset(): Promise<void> {
+    // CS-79: the old anonymous id's visitor tokens stop working. Fire and forget: reset never waits
+    // on the network, and the token expires on its own if this call is lost.
+    const vt = this.#visitorToken ?? this.#o.visitorToken;
+    if (vt && this.#status === "granted") {
+      const url = `${this.#base()}${ROUTES.visitorTokensRevoke}`;
+      this.#send(`${url}?k=${encodeURIComponent(this.#o.propertyKey)}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "X-Bivrotha-Visitor": vt },
+        body: JSON.stringify({ subject: this.#anon }),
+      }).catch(() => {});
+    }
+    this.#visitorToken = undefined;
     this.#accountId = undefined;
     this.#groupId = undefined;
     this.#anon = uuidv7();
@@ -1718,8 +1736,36 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     );
   }
 
-  /** Every request goes through here: aborted after requestTimeoutMs. */
+  /**
+   * Every request goes through here. A visitor token the edge calls expired or revoked is
+   * replaced once through onVisitorTokenExpired and the call retried.
+   */
   async #fetch(url: string, init: RequestInit = {}): Promise<Response> {
+    const res = await this.#send(url, init);
+    const headers = init.headers as Record<string, string> | undefined;
+    const old = headers?.["X-Bivrotha-Visitor"];
+    if (res.status !== 403 || !old || !this.#o.onVisitorTokenExpired) return res;
+    const code = await res
+      .clone()
+      .json()
+      .then(
+        (b: { error?: string }) => b.error,
+        () => undefined,
+      );
+    if (code !== "visitor_token_invalid" && code !== "visitor_token_revoked") return res;
+    let fresh: string | undefined;
+    try {
+      fresh = await this.#o.onVisitorTokenExpired();
+    } catch (e) {
+      this.#report("visitorToken", e);
+    }
+    if (!fresh || fresh === old) return res;
+    this.#visitorToken = fresh;
+    return this.#send(url, { ...init, headers: { ...headers, "X-Bivrotha-Visitor": fresh } });
+  }
+
+  /** One request, aborted after requestTimeoutMs. */
+  async #send(url: string, init: RequestInit = {}): Promise<Response> {
     const ctl = new AbortController();
     const t = setTimeout(() => ctl.abort(), this.#o.requestTimeoutMs ?? 10_000);
     try {
