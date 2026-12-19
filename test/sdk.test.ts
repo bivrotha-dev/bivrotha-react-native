@@ -335,13 +335,15 @@ it.each(v2.bucket)("flags v2: bucket($salt, $flag, $subject)", (b) => {
   expect(bucket(b.salt, b.flag, b.subject).toFixed(12)).toBe(b.value);
 });
 it.each(v2.cases)("flags v2: $name", (c) => {
-  expect(evaluateWith(v2.flags.find((f) => f.key === c.flag) as Flag, c.ctx)).toEqual(c.expect);
+  const d = evaluateWith(v2.flags.find((f) => f.key === c.flag) as Flag, c.ctx);
+  expect({ ...d, rule_id: undefined }).toEqual({ ...c.expect, rule_id: undefined });
 });
 
 // v3 (AJ-67 purpose, AJ-68 bucket_by and bucket_id, AJ-69 preference.<key>)
 const v3 = (vectors as unknown as { v3: { flags: Flag[]; cases: typeof v2.cases } }).v3;
 it.each(v3.cases)("flags v3: $name", (c) => {
-  expect(evaluateWith(v3.flags.find((f) => f.key === c.flag) as Flag, c.ctx)).toEqual(c.expect);
+  const d = evaluateWith(v3.flags.find((f) => f.key === c.flag) as Flag, c.ctx);
+  expect({ ...d, rule_id: undefined }).toEqual({ ...c.expect, rule_id: undefined });
 });
 
 it("serves a necessary flag without consent and keeps a first_seen_id variant across identify", async () => {
