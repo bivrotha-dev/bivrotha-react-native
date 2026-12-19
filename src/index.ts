@@ -2080,7 +2080,9 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
 
   /**
    * The user's profile document (GET /v1/profiles/{subject}); only granted purposes, never
-   * identifiers. Null without personalization consent.
+   * identifiers. Null without personalization consent. `afterEvent` (an event id) makes the read wait
+   * up to `waitMs` (0..2000, default 500) until that event is processed, so a screen can show what
+   * the user just did; the answer carries `consistent` (PF-7).
    */
   async profile(
     o: {
@@ -2089,6 +2091,9 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       explain?: boolean;
       /** "merged" (default), or "property": only what this property's own events built. */
       scope?: "merged" | "property";
+      /** Wait up to waitMs (0..2000, default 500) until this event is processed (PF-7). */
+      afterEvent?: string;
+      waitMs?: number;
     } = {},
   ): Promise<Profile | null> {
     if (!this.#canPersonalize()) return null;
@@ -2099,6 +2104,14 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     if (o.keys?.length) q.push(`keys=${encodeURIComponent(o.keys.join(","))}`);
     if (o.explain) q.push("explain=1");
     if (o.scope) q.push(`scope=${o.scope}`);
+    if (o.afterEvent) {
+      q.push(`afterEvent=${encodeURIComponent(o.afterEvent)}`);
+      if (o.waitMs !== undefined) {
+        if (!Number.isInteger(o.waitMs) || o.waitMs < 0 || o.waitMs > 2000)
+          throw new RangeError("profile: waitMs is an integer 0..2000");
+        q.push(`waitMs=${o.waitMs}`);
+      }
+    }
     return (await this.#get(
       `/v1/profiles/${encodeURIComponent(this.subjectId())}?${q.join("&")}`,
     )) as Profile;
