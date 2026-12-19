@@ -19,9 +19,24 @@ export interface PreferenceConsent {
   note?: string;
   noticeVersion?: string;
 }
+/** One key of the org's preference vocabulary (`get({definitions: true})`). */
+export interface PreferenceDefinition {
+  key: string;
+  type: string;
+  label: string;
+  labels: Record<string, string>;
+  displayGroup: string;
+  order: number;
+  allowed: string[];
+  maxItems: number | null;
+  fields: { name: string; type: string; label?: string; labels?: Record<string, string> }[] | null;
+  standard: boolean;
+}
 export interface PreferenceOptions {
   group?: string;
   consent?: PreferenceConsent;
+  /** `get` only: also return `definitions`, the org's keys with label, translations, group and order (PF-79). */
+  definitions?: boolean;
 }
 
 export interface PreferencesExtContext {
@@ -47,7 +62,8 @@ export function createPreferencesExt(c: PreferencesExtContext) {
     o: PreferenceOptions,
     body?: unknown,
   ): Promise<T> {
-    const res = await c.fetch(url(o.group), {
+    const withDefs = method === "GET" && o.definitions && !o.group ? "&include=definitions" : "";
+    const res = await c.fetch(`${url(o.group)}${withDefs}`, {
       method,
       headers: body ? { "content-type": "application/json", ...c.headers() } : c.headers(),
       ...(body ? { body: JSON.stringify(body) } : {}),
