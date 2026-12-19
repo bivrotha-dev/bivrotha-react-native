@@ -234,14 +234,64 @@ it("alias, group ($group_id), kill switch, account cap, profile and preferences"
 
 type LookalikeCase = {
   name: string;
-  call: { op: string; seed?: string; context?: Record<string, unknown>; options?: object };
-  request?: unknown;
+  call: {
+    op: string;
+    seed?: string;
+    context?: Record<string, unknown>;
+    options?: object;
+    body?: object;
+  };
+  request?: { method: string; path: string; body: unknown; headers?: Record<string, string> };
   response?: unknown;
   result?: unknown;
-  error?: boolean;
+  status?: number;
+  visitorToken?: string;
+  error?: boolean | { status: number; code: string };
 };
 it.each((whole as unknown as { lookalike: { cases: LookalikeCase[] } }).lookalike.cases)(
   "conformance lookalike: $name",
+  async (c) => {
+    const seen: unknown[] = [];
+    let headers: Record<string, string> = {};
+    const f: typeof fetch = async (u, init) => {
+      headers = init?.headers as Record<string, string>;
+      seen.push({
+        method: init?.method,
+        path: new URL(String(u)).pathname,
+        body: JSON.parse(String(init?.body)),
+      });
+      return new Response(JSON.stringify(c.response ?? {}), { status: c.status ?? 200 });
+    };
+    const bv = new Bivrotha({
+      propertyKey: "pk",
+      storage: mem(),
+      fetch: f,
+      endpoint: "https://e",
+      ...(c.visitorToken ? { visitorToken: c.visitorToken } : {}),
+    });
+    const run = () =>
+      c.call.op === "lookalike"
+        ? bv.lookalike(c.call.context, c.call.options)
+        : bv.lookalikeScore(c.call.seed ?? "", c.call.options);
+    if (typeof c.error === "object") {
+      await expect(run()).rejects.toMatchObject({ status: c.error.status, code: c.error.code });
+      expect(seen.length).toBe(1);
+      return;
+    }
+    if (c.error) {
+      await expect(run()).rejects.toThrow();
+      expect(seen).toEqual([]);
+      return;
+    }
+    expect(await run()).toEqual(c.result);
+    const { headers: want, ...req } = c.request ?? { method: "", path: "", body: null };
+    expect(seen).toEqual([req]);
+    for (const [k, v] of Object.entries(want ?? {})) expect(headers[k]).toBe(v);
+  },
+);
+
+it.each((whole as unknown as { recommend: { cases: LookalikeCase[] } }).recommend.cases)(
+  "conformance recommend: $name",
   async (c) => {
     const seen: unknown[] = [];
     const f: typeof fetch = async (u, init) => {
@@ -253,18 +303,12 @@ it.each((whole as unknown as { lookalike: { cases: LookalikeCase[] } }).lookalik
       return new Response(JSON.stringify(c.response ?? {}));
     };
     const bv = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: f, endpoint: "https://e" });
-    const run = () =>
-      c.call.op === "lookalike"
-        ? bv.lookalike(c.call.context, c.call.options)
-        : bv.lookalikeScore(c.call.seed ?? "", c.call.options);
-    // publishable keys never name a known user: the SDK refuses accountId before any request
-    const known = JSON.stringify(c.call.options ?? {}).includes('"accountId"');
-    if (c.error || known) {
-      await expect(run()).rejects.toThrow();
-      expect(seen).toEqual([]);
-      return;
-    }
-    expect(await run()).toEqual(c.result);
+    await bv.setConsent("granted");
+    const r = await bv.recommendations(c.call.body as never);
+    const want = c.result as { recId: string; items: { id: string }[]; removed: unknown };
+    expect(r.recId).toBe(want.recId);
+    expect(r.items.map((i) => i.id)).toEqual(want.items.map((i) => i.id));
+    expect(r.removed).toEqual(want.removed);
     expect(seen).toEqual([c.request]);
   },
 );

@@ -59,6 +59,8 @@ const ranked = await bvr.recommend({ candidateIds: ["l_1", "l_2", "l_3"], limit:
 // The one recommend body (docs/recommendations.md). Non-personal until personalization is on.
 const recs = await bvr.recommendations({ slot: "home" });
 // recs.recId goes on recommendation_shown / clicked; items carry id, score, reason, fields
+// recs.removed: candidates left out ({ id, reason }); failures throw BivrothaError (.status, .code)
+// lookalike / lookalikeScore send the visitor token (setVisitorToken) as X-Bivrotha-Visitor
 ```
 
 All three fail closed (fallback, `{}`, `[]`) with no network call unless analytics consent is

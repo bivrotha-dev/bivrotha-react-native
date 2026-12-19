@@ -155,6 +155,14 @@ export interface Recommendations {
   strategy?: string;
   fallback?: string;
   items: RecItem[];
+  /** Candidates the edge left out, and why (re-rank mode). */
+  removed?: RemovedItem[];
+}
+
+/** A candidate the edge left out of a recommendation. */
+export interface RemovedItem {
+  id: string;
+  reason: "seen" | "viewed" | "purchased" | "hidden" | "excluded" | "filtered" | (string & {});
 }
 
 type RawItem = { id?: string; itemId?: string; score?: number; reason?: RecItem["reason"] };
@@ -330,12 +338,28 @@ export function globMatch(pattern: string, s: string): boolean {
  * Flags, profile features and recommendations additionally need the personalization
  * purpose (setPersonalization(true)); without it they fail closed with no network call.
  */
-// A publishable key may not ask about a known user: the edge refuses it, so fail before any request.
-function browserSubject(s: unknown): void {
-  if (s && typeof s === "object" && "accountId" in s)
-    throw new Error(
-      "lookalike: accountId needs a server key; apps may name only this install's anonymous id",
-    );
+/** A non-2xx edge answer. `code` is the body's `error` (server_only, visitor_token_invalid, network_not_enabled, ...). */
+export class BivrothaError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+    readonly body?: unknown,
+  ) {
+    super(message);
+    this.name = "BivrothaError";
+  }
+}
+
+async function failed(res: Response, what: string): Promise<never> {
+  const body = await res.json().catch(() => undefined);
+  const code = (body as { error?: unknown } | undefined)?.error;
+  throw new BivrothaError(
+    `${what}: status ${res.status}`,
+    res.status,
+    typeof code === "string" ? code : undefined,
+    body,
+  );
 }
 
 export class Bivrotha {
@@ -655,7 +679,7 @@ export class Bivrotha {
         body: JSON.stringify(body),
       },
     );
-    if (!res.ok) throw new Error(`recommend: status ${res.status}`);
+    if (!res.ok) return failed(res, "recommend");
     const j = (await res.json()) as Omit<Recommendations, "items"> & {
       items?: (RawItem & Record<string, unknown>)[];
     };
@@ -664,6 +688,7 @@ export class Bivrotha {
     if (j.recId) out.recId = j.recId;
     if (j.strategy) out.strategy = j.strategy;
     if (j.fallback) out.fallback = j.fallback;
+    if (j.removed) out.removed = j.removed;
     return out;
   }
 
@@ -671,20 +696,19 @@ export class Bivrotha {
    * What users like this one went on to do (POST /v1/lookalike, docs/lookalikes.md): aggregates
    * over >= 50 similar past users, never ids. Nothing is attached for you: pass `subject` and the
    * consent state yourself; without them it is an anonymous, context-only query. An app holds a
-   * publishable key, so `subject` may name only this install's anonymous id (sent with the visitor
-   * token); a known account needs your server's secret key.
+   * publishable key: a known account (accountId) needs the visitor token (setVisitorToken), else the
+   * edge answers 403 `server_only` (BivrothaError).
    */
   async lookalike(
     context?: Record<string, unknown>,
     o: {
-      subject?: { anonymousId?: string } | null;
+      subject?: { anonymousId?: string; accountId?: string } | null;
       consent?: { purposes: string[] } | null;
       scope?: "site" | "network" | "auto";
       outcomes?: string[];
       explain?: boolean;
     } = {},
   ): Promise<Record<string, unknown>> {
-    browserSubject(o.subject);
     return this.#postJson(ROUTES.lookalike, { ...o, context }, "lookalike");
   }
 
@@ -692,12 +716,11 @@ export class Bivrotha {
   async lookalikeScore(
     seed: string,
     o: {
-      subject?: { anonymousId?: string } | null;
+      subject?: { anonymousId?: string; accountId?: string } | null;
       context?: Record<string, unknown> | null;
     } = {},
   ): Promise<Record<string, unknown>> {
     if (!seed) throw new Error("lookalikeScore: seed is required");
-    browserSubject(o.subject);
     return this.#postJson(ROUTES.lookalikeScore, { seed, ...o }, "lookalikeScore");
   }
 
@@ -711,7 +734,7 @@ export class Bivrotha {
         body: JSON.stringify(body),
       },
     );
-    if (!res.ok) throw new Error(`${what}: status ${res.status}`);
+    if (!res.ok) return failed(res, what);
     return (await res.json()) as Record<string, unknown>;
   }
 

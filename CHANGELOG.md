@@ -4,11 +4,16 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-18
+
 ### Added
 
 - Lookalikes: `lookalike(context, options)` (`POST /v1/lookalike`) and `lookalikeScore(seed)`
   (`POST /v1/lookalike/score`). Answers are aggregates over at least 50 neighbours; see
-  docs/lookalikes.md. Scoring a known user (`accountId`/`userId`) needs a server secret key.
+  docs/lookalikes.md. Both send the visitor token
+  (`X-Bivrotha-Visitor`); a known user (`accountId`) needs it, else the edge answers 403 `server_only`.
+- `BivrothaError` (`status`, `code`, `body`) for lookalike, lookalikeScore and recommendations failures.
+- `Recommendations.removed` (`RemovedItem[]`): candidates the edge left out, and why.
 
 ## [0.3.0] - 2026-12-18
 
