@@ -191,9 +191,25 @@ const shared = whole.mobile as unknown as {
       storageEmpty?: boolean;
       queueEmpty?: boolean;
       errors?: string[];
+      /** EV-20: the wire body of the first batch has these keys in `defaults`; its events omit these keys. */
+      wire?: { defaults?: string[]; eventsOmit?: string[] };
     };
   }[];
 };
+
+type Wire = { events: Record<string, unknown>[]; defaults?: Record<string, unknown> };
+/** The long form of a batch body: what the edge makes of `defaults` plus each event (EV-20). */
+function longForm(body: Wire): Record<string, unknown>[] {
+  const merged = new Set(["context", "subject", "provenance"]);
+  return body.events.map((e) => {
+    const out = { ...e };
+    for (const [k, v] of Object.entries(body.defaults ?? {})) {
+      if (!(k in out)) out[k] = v;
+      else if (merged.has(k)) out[k] = { ...(v as object), ...(out[k] as object) };
+    }
+    return out;
+  });
+}
 
 /** What this runner can do; a case that `requires` anything else is skipped. */
 const ABILITIES = ["timer"];
@@ -208,15 +224,15 @@ it("runs every shared mobile case, the timer cases included", () => {
 it.each(runnable)("conformance: $name", async ({ steps, expect: want }) => {
   vi.useFakeTimers();
   const s = mem();
-  const sent: { url: string; events: Record<string, unknown>[] }[] = [];
+  const sent: { url: string; events: Record<string, unknown>[]; wire: Wire }[] = [];
   const errors: string[] = [];
   let net = "ok";
   const f: typeof fetch = async (u, init) => {
     if (net === "offline") throw new Error("offline");
     if (isConfig(u)) return new Response("{}");
     if (net === "503") return new Response("", { status: 503 });
-    const body = JSON.parse(String(init?.body)) as { events: Record<string, unknown>[] };
-    sent.push({ url: String(u), events: body.events });
+    const body = JSON.parse(String(init?.body)) as Wire;
+    sent.push({ url: String(u), events: longForm(body), wire: body });
     return new Response("{}", { status: 200 });
   };
   const mk = () =>
@@ -252,6 +268,12 @@ it.each(runnable)("conformance: $name", async ({ steps, expect: want }) => {
     expect(chunkKeys(s.m)).toEqual([]);
   }
   if (want.errors) expect(errors).toEqual(want.errors);
+  if (want.wire) {
+    const wire = sent[0]?.wire;
+    for (const k of want.wire.defaults ?? []) expect(wire?.defaults).toHaveProperty(k);
+    for (const k of want.wire.eventsOmit ?? [])
+      for (const e of wire?.events ?? []) expect(e).not.toHaveProperty(k);
+  }
   const inv = shared.invariants;
   for (const e of sent.flatMap((x) => x.events)) {
     expect(e.eventId).toMatch(new RegExp(inv.eventId));
