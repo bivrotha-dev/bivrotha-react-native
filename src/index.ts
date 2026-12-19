@@ -1,3 +1,4 @@
+import { toWireBatch } from "./batch.js";
 import { type Batch, byteLength, Queue } from "./queue.js";
 import { REGIONS, ROUTES } from "./routes.gen.js";
 import {
@@ -1731,7 +1732,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ events, sentAt }),
+        // the fields every event of the batch share go once in `defaults`, with one sentAt (EV-20)
+        body: JSON.stringify(toWireBatch(events, sentAt)),
       },
     );
   }

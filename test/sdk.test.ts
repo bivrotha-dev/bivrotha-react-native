@@ -205,9 +205,29 @@ const shared = whole.mobile as unknown as {
       batchSentAt?: boolean;
       /** Every event's batch was sent at least this many ms after the event happened. */
       sentAfterOccurredMs?: number;
+      /** EV-20: the wire body of the first batch has these keys in `defaults`; its events omit these keys. */
+      wire?: { defaults?: string[]; eventsOmit?: string[] };
     };
   }[];
 };
+
+type Wire = {
+  events: Record<string, unknown>[];
+  defaults?: Record<string, unknown>;
+  sentAt?: string;
+};
+/** The long form of a batch body: what the edge makes of `defaults` plus each event (EV-20). */
+function longForm(body: Wire): Record<string, unknown>[] {
+  const merged = new Set(["context", "subject", "provenance"]);
+  return body.events.map((e) => {
+    const out = { ...e };
+    for (const [k, v] of Object.entries(body.defaults ?? {})) {
+      if (!(k in out)) out[k] = v;
+      else if (merged.has(k)) out[k] = { ...(v as object), ...(out[k] as object) };
+    }
+    return out;
+  });
+}
 
 /** What this runner can do; a case that `requires` anything else is skipped. */
 const ABILITIES = ["timer", "actor"];
@@ -222,18 +242,15 @@ it("runs every shared mobile case, the timer cases included", () => {
 it.each(runnable)("conformance: $name", async ({ steps, expect: want }) => {
   vi.useFakeTimers();
   const s = mem();
-  const sent: { url: string; events: Record<string, unknown>[]; sentAt?: string }[] = [];
+  const sent: { url: string; events: Record<string, unknown>[]; wire: Wire }[] = [];
   const errors: string[] = [];
   let net = "ok";
   const f: typeof fetch = async (u, init) => {
     if (net === "offline") throw new Error("offline");
     if (isConfig(u)) return new Response("{}");
     if (net === "503") return new Response("", { status: 503 });
-    const body = JSON.parse(String(init?.body)) as {
-      events: Record<string, unknown>[];
-      sentAt?: string;
-    };
-    sent.push({ url: String(u), events: body.events, sentAt: body.sentAt });
+    const body = JSON.parse(String(init?.body)) as Wire;
+    sent.push({ url: String(u), events: longForm(body), wire: body });
     return new Response("{}", { status: 200 });
   };
   const mk = () =>
@@ -276,15 +293,21 @@ it.each(runnable)("conformance: $name", async ({ steps, expect: want }) => {
     );
   if (want.batchSentAt) {
     expect(sent.length).toBeGreaterThan(0);
-    for (const b of sent) expect(Number.isNaN(Date.parse(String(b.sentAt)))).toBe(false);
+    for (const b of sent) expect(Number.isNaN(Date.parse(String(b.wire.sentAt ?? b.wire.defaults?.sentAt)))).toBe(false);
   }
   if (want.sentAfterOccurredMs !== undefined) {
     expect(sent.length).toBeGreaterThan(0);
     for (const b of sent)
       for (const e of b.events)
         expect(
-          Date.parse(String(b.sentAt)) - Date.parse(String(e.occurredAt)),
+          Date.parse(String(b.wire.sentAt ?? b.wire.defaults?.sentAt)) - Date.parse(String(e.occurredAt)),
         ).toBeGreaterThanOrEqual(want.sentAfterOccurredMs);
+  }
+  if (want.wire) {
+    const wire = sent[0]?.wire;
+    for (const k of want.wire.defaults ?? []) expect(wire?.defaults).toHaveProperty(k);
+    for (const k of want.wire.eventsOmit ?? [])
+      for (const e of wire?.events ?? []) expect(e).not.toHaveProperty(k);
   }
   const inv = shared.invariants;
   for (const e of sent.flatMap((x) => x.events)) {
