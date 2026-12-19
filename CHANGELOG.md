@@ -14,6 +14,10 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
   `droppedExpired`.
 - Every batch carries `sentAt`, stamped when it is sent.
 
+- `useRecommendations(request)` (React hook): `{ items, recId, loading, error, reportShown(),
+  reportClicked(itemId) }`. `reportShown` is for `FlatList`'s `onViewableItemsChanged` and sends
+  `recommendation_shown` once per `recId`. No native UI is shipped: your own card is the template.
+- `Recommendations` carries `variant` and `personalized`.
 - `Register`: a generated file (`bivrotha generate --live --format ts-augment
   --register=@bivrotha/react-native`, `bivrotha generate flags`) types `track` (event names and
   attributes) and `variant` / `value` (flag keys, variants, value types) with no type parameter.

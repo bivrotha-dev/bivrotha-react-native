@@ -405,7 +405,12 @@ export interface RecommendRequest {
 export interface Recommendations {
   recId?: string;
   strategy?: string;
+  /** The experiment arm that produced the list, when the slot runs an experiment. */
+  variant?: string;
+  /** Why the list is not personal: no_subject, no_consent, cold_start, unknown_item, engine_unavailable or empty_catalog. */
   fallback?: string;
+  /** False when the list was built without the person's profile (no consent, or no signal). */
+  personalized?: boolean;
   items: RecItem[];
   /** Candidates the edge left out, and why (re-rank mode). */
   removed?: RemovedItem[];
@@ -1297,8 +1302,12 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    */
   async recommendations(q: RecommendRequest = {}): Promise<Recommendations> {
     await this.#init;
-    if (this.#status !== "granted") return { fallback: "no_consent", items: [] };
-    if (!this.feature("recommendations")) return { fallback: "feature_disabled", items: [] };
+    if (this.#status !== "granted") {
+      return { fallback: "no_consent", personalized: false, items: [] };
+    }
+    if (!this.feature("recommendations")) {
+      return { fallback: "feature_disabled", personalized: false, items: [] };
+    }
     const body: Record<string, unknown> = { ...q };
     if (this.#personalization) body.subject = this.subjectId();
     for (const k of Object.keys(body)) if (body[k] === undefined) delete body[k];
@@ -1322,7 +1331,9 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     const out: Recommendations = { items };
     if (j.recId) out.recId = j.recId;
     if (j.strategy) out.strategy = j.strategy;
+    if (j.variant) out.variant = j.variant;
     if (j.fallback) out.fallback = j.fallback;
+    if (typeof j.personalized === "boolean") out.personalized = j.personalized;
     if (j.removed) out.removed = j.removed;
     return out;
   }
@@ -1651,6 +1662,8 @@ function networkTypeOf(t: string | null | undefined): NetworkType | undefined {
   }
 }
 
+export type { UseRecommendations } from "./hooks";
+export { RecommendationFeed, useRecommendations } from "./hooks";
 export type { AppStateLike, ClientLike, LinkingLike, NetInfoLike } from "./lifecycle";
 export {
   attachLifecycle,
