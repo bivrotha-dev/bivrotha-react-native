@@ -6,6 +6,7 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- `preferences.add(key, entries, {ttlDays})`, `preferences.remove`, `preferences.hide(ids)` and `preferences.hiddenItems({cursor, limit})` (PF-73, PF-75), with the types `PreferenceEntry`, `TruncatedWarning` and `HiddenItemsPage`.
 - `routeTemplate(segments)` and `segmentScreenTracker(client)`: Expo Router screens by route template.
   A resolved-looking screen name is marked `screen_unresolved` and warned about in `__DEV__`.
 - Remote `features` switches (`lifecycle`, `deepLinks`, `screens`, `pushToken`, `flags`,
