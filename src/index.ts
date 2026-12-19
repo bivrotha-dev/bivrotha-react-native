@@ -1,5 +1,5 @@
-import { type Batch, byteLength, Queue } from "./queue";
-import { REGIONS, ROUTES } from "./routes.gen";
+import { type Batch, byteLength, Queue } from "./queue.js";
+import { REGIONS, ROUTES } from "./routes.gen.js";
 import {
   globMatch,
   parseConfig,
@@ -7,9 +7,9 @@ import {
   redact,
   rejectReason,
   versionKilled,
-} from "./rules";
-import type { Storage } from "./storage";
-import { eventTraceparent } from "./trace";
+} from "./rules.js";
+import type { Storage } from "./storage.js";
+import { eventTraceparent } from "./trace.js";
 
 // Zero-dependency mobile client. React Native supplies fetch; persistence is any
 // AsyncStorage-shaped object (see ./storage for the adapters); the queue layout is in ./queue.
@@ -1676,9 +1676,9 @@ function networkTypeOf(t: string | null | undefined): NetworkType | undefined {
   }
 }
 
-export type { UseRecommendations } from "./hooks";
-export { RecommendationFeed, useRecommendations } from "./hooks";
-export type { AppStateLike, ClientLike, LinkingLike, NetInfoLike } from "./lifecycle";
+export type { UseRecommendations } from "./hooks.js";
+export { RecommendationFeed, useRecommendations } from "./hooks.js";
+export type { AppStateLike, ClientLike, LinkingLike, NetInfoLike } from "./lifecycle.js";
 export {
   attachLifecycle,
   attributionFromUrl,
@@ -1686,8 +1686,8 @@ export {
   screenTracker,
   segmentScreenTracker,
   setPushToken,
-} from "./lifecycle";
-export type { RemoteConfig } from "./rules";
-export { globMatch, parseConfig, redact, rejectReason, unit, versionKilled } from "./rules";
-export type { KeyValueLike, SqlDatabaseLike, Storage } from "./storage";
-export { mmkvStorage, sqliteStorage } from "./storage";
+} from "./lifecycle.js";
+export type { RemoteConfig } from "./rules.js";
+export { globMatch, parseConfig, redact, rejectReason, unit, versionKilled } from "./rules.js";
+export type { KeyValueLike, SqlDatabaseLike, Storage } from "./storage.js";
+export { mmkvStorage, sqliteStorage } from "./storage.js";

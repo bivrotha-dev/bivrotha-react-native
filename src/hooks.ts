@@ -8,7 +8,7 @@ import type {
   RecommendRequest,
   Recommendations,
   RegisteredEvents,
-} from "./index";
+} from "./index.js";
 
 /**
  * One recommend answer and its feedback events, without React: `load()` fetches, `reportShown()`

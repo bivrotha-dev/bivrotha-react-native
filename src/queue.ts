@@ -4,8 +4,8 @@
 //   bvr_q:<seq>   JSON array of at most `batchSize` events (and at most CHUNK_BYTES)
 // A batch is exactly the head chunk; it is removed after the edge answers. Chunks h..t exist, except
 // that the tail may be missing (empty). Every method is called one at a time by the client.
-import type { WireEvent } from "./index";
-import type { Storage } from "./storage";
+import type { WireEvent } from "./index.js";
+import type { Storage } from "./storage.js";
 
 export const INDEX_KEY = "bvr_qi";
 /** The single-value queue of releases before 0.5.0; read once, split into chunks, then removed. */

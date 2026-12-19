@@ -1,6 +1,6 @@
 // React Native glue with no import of "react-native": pass AppState and Linking in, so the
 // package stays zero-dependency and works under Expo, bare RN and tests alike.
-import type { Attrs } from "./index";
+import type { Attrs } from "./index.js";
 
 /** What the glue needs from a client; every `Bivrotha<E>` fits. */
 export interface ClientLike {
