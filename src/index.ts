@@ -151,7 +151,20 @@ export interface TraitOps {
   remove?: Record<string, TraitScalar | TraitScalar[]>;
   /** Remove traits (the same as sending null for each). */
   unset?: string[];
+  /**
+   * Who the write is for (EV-76). `"org"` (default): the value is the person's, read from any
+   * property. `"property"`: it belongs to this property; other properties and the org-wide read
+   * never show it. A property keeps one value per trait key.
+   * @since unreleased
+   */
+  scope?: TraitScope;
 }
+
+/**
+ * Who a trait write is for; see {@link TraitOps.scope}.
+ * @since unreleased
+ */
+export type TraitScope = "org" | "property";
 /** Per-call options of `identify` and `traits`: the send options plus the trait operators. */
 export interface IdentifyOptions extends SendOptions, TraitOps {}
 /** Per-call options of `track`. */
@@ -438,6 +451,8 @@ export interface WireEvent {
   $append?: Record<string, unknown>;
   $remove?: Record<string, unknown>;
   $unset?: string[];
+  /** Set to "property" by `{ scope: "property" }` (EV-76); the edge keeps the value for this property only. */
+  scope?: "property";
   /**
    * Your sequence number for this event within one subject (EV-26): a non-negative whole number
    * that grows with each event you send for that subject. When two writes of one trait carry one,
@@ -1372,6 +1387,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     attrs: Attrs = {},
     to?: TrackOptions & IdentifyOptions,
   ): Promise<void> {
+    if (to?.scope !== undefined && to.scope !== "org" && to.scope !== "property")
+      throw new RangeError(`${name}: scope is "org" or "property"`);
     await this.#init;
     if (this.#status === "denied" || this.#destroyed || this.#halted) return;
     if (this.#cfg.enabled === false) return; // remote kill switch: not even held
@@ -2089,6 +2106,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       explain?: boolean;
       /** "merged" (default), or "property": only what this property's own events built. */
       scope?: "merged" | "property";
+      /** Read each trait as one property holds it: "self", or a property id (EV-76). */
+      property?: string;
     } = {},
   ): Promise<Profile | null> {
     if (!this.#canPersonalize()) return null;
@@ -2099,6 +2118,11 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     if (o.keys?.length) q.push(`keys=${encodeURIComponent(o.keys.join(","))}`);
     if (o.explain) q.push("explain=1");
     if (o.scope) q.push(`scope=${o.scope}`);
+    if (o.property !== undefined) {
+      if (typeof o.property !== "string" || !o.property.trim() || /\s/.test(o.property))
+        throw new RangeError('profile: property is "self" or a property id');
+      q.push(`property=${encodeURIComponent(o.property)}`);
+    }
     return (await this.#get(
       `/v1/profiles/${encodeURIComponent(this.subjectId())}?${q.join("&")}`,
     )) as Profile;
@@ -2469,6 +2493,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       ...(to?.append ? { $append: to.append } : {}),
       ...(to?.remove ? { $remove: to.remove } : {}),
       ...(to?.unset ? { $unset: to.unset } : {}),
+      ...(to?.scope === "property" ? { scope: "property" as const } : {}),
       provenance: { sdk: SDK_NAME, sdkVersion: SDK_VERSION },
       ...(traceparent ? { traceparent } : {}),
       // the revoke notice carries no actor
