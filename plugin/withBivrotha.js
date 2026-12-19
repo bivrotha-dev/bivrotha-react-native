@@ -1,5 +1,5 @@
 // Expo config plugin (no @expo/config-plugins dependency: it only edits the plain app config).
-// app.json: "plugins": [["@bivrotha/react-native", { "propertyKey": "pk_...", "endpoint": "https://edge.example.com" }]]
+// app.json: "plugins": [["@bivrotha/react-native", { "propertyKey": "bvp_...", "endpoint": "https://edge.example.com" }]]
 // - merges the App Store privacy manifest entries for the data this SDK sends (ios.privacyManifests),
 // - exposes propertyKey/endpoint to JS as Constants.expoConfig.extra.bivrotha.
 

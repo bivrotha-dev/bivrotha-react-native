@@ -111,7 +111,7 @@ const nav = useNavigationContainerRef();
 
 ```ts
 const variant = await bvr.variant("checkout_v2", { fallback: "control" }); // local evaluation, one $exposure event
-const interests = await bvr.features(["interest.*"]); // { "interest.shoes": 0.7, ... }
+const interests = await bvr.features(["affinity:*", "intent"]); // { "affinity:commerce.fashion": 0.7, intent: 2 }
 const ranked = await bvr.recommend({ candidateIds: ["l_1", "l_2", "l_3"], limit: 2 });
 // The one recommend body (docs/recommendations.md). Non-personal until personalization is on.
 const recs = await bvr.recommendations({ slot: "home" });

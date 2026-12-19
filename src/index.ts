@@ -740,6 +740,14 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   constructor(o: Options) {
     this.#o = o;
     this.#log = makeLogger(o);
+    // Credential kind by prefix (DX-11): never print the key.
+    if (o.propertyKey.startsWith("bvk_") || o.propertyKey.startsWith("bvpat_"))
+      throw new BivrothaError(
+        "a secret key was passed to a client SDK; use the public bvp_ key and rotate this secret",
+        0,
+        "secret_key_in_client",
+      );
+    if (!o.propertyKey.startsWith("bvp_")) this.#log.warn("propertyKey should start with bvp_");
     this.#retry = { maxRetries: 10, baseDelayMs: 1000, maxDelayMs: 60_000, ...o.retry };
     this.#proxy = o.proxy === undefined ? undefined : proxyEndpoint(o.proxy);
     this.#maxAgeMs = o.maxEventAgeMs ?? DEFAULT_MAX_AGE_MS;
@@ -1305,7 +1313,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     return this.#flags;
   }
 
-  /** Profile features matching any glob (e.g. "interest.*"); {} without personalization consent. */
+  /** Profile features matching any glob (e.g. "affinity:*"); {} without personalization consent. */
   async features(patterns: string[]): Promise<Record<string, number>> {
     if (!this.#canPersonalize()) return {};
     // Edge filters by repeated `keys` (exact or glob); the local match below is a safety net.
