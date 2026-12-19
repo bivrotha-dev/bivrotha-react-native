@@ -381,6 +381,7 @@ exported symbol has no release.
 | `Options` | `visitorToken` | 0.3.0 |
 | `Options` | `appId` | ? |
 | `Options` | `attest` | ? |
+| `Options` | `visitorTokenProvider` | ? |
 | `Options` | `test` | 0.5.0 |
 | `Options` | `onVisitorTokenExpired` | ? |
 | `Options` | `endpoint` | 0.1.0 |
