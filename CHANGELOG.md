@@ -45,6 +45,7 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
   conditions and the package a `module` field. Metro keeps resolving the CommonJS file, so apps do
   not change; Node ESM (`import("@bivrotha/react-native")`) and bundlers can now take the ES build.
 - Source maps (with sources) for both builds.
+- Push tokens on the profile (IN-31): `setPushToken(client, token, provider, options?)` takes `deviceId`, `platform`, `appId` and `subscribed` (type `PushTokenOptions`); provider `expo` is sent as the relay provider (`$push_token` with `provider: "relay"`, `relay: "expo"`). `setPushSubscribed(client, bool)` switches the registered token off or on, `setPushToken(client, null, ...)` now also switches the last token off, and `trackPushOpened(client, payload)` reports `push_opened` with the message, journey and step ids Bivrotha put in the notification data. The token is kept in `push_tokens` (it is no longer an event row).
 
 ### Changed
 

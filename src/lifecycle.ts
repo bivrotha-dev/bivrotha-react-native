@@ -68,23 +68,118 @@ export function attributionFromUrl(url: string): Attrs {
   return out;
 }
 
+/** The push services a token can come from; `expo` is a hosted relay with its own token format. */
+export type PushProvider = "apns" | "fcm" | "expo";
+
+/** What else the app knows about the install the token belongs to; every field is optional. */
+export interface PushTokenOptions {
+  /** Identifies the install; a new token with the same device id replaces the old one. */
+  deviceId?: string;
+  platform?: "ios" | "android" | "web" | (string & {});
+  /** The app's id on the push service (bundle id or package name). */
+  appId?: string;
+  /** False registers the token as switched off (the person turned notifications off). */
+  subscribed?: boolean;
+}
+
+/** The token each client registered last, so setPushSubscribed needs no token again. */
+const registered = new WeakMap<
+  ClientLike,
+  { token: string; provider: PushProvider; options: PushTokenOptions }
+>();
+
+/** The `$push_token` attributes: `expo` is sent as provider `relay` with `relay: "expo"`. */
+function tokenAttrs(token: string, provider: PushProvider, o: PushTokenOptions): Attrs {
+  const a: Attrs =
+    provider === "expo" ? { provider: "relay", token, relay: "expo" } : { provider, token };
+  if (o.deviceId) a.device_id = o.deviceId;
+  if (o.platform) a.platform = o.platform;
+  if (o.appId) a.app_id = o.appId;
+  if (o.subscribed !== undefined) a.subscribed = o.subscribed;
+  return a;
+}
+
 /**
  * Records the device push token so journeys can reach this install; sent only after consent. The
- * install is also marked reachable by push (trait `contact.push_token_present`, which an audience's
- * `reachable` push rule reads): `null` clears it, for a user who switched notifications off or a
- * token that was revoked.
+ * token is kept on the person's profile (`GET /profiles/{id}/push-tokens` lists it, masked) and
+ * push destinations send to it. The install is also marked reachable by push (trait
+ * `contact.push_token_present`, which an audience's `reachable` push rule reads): `null` clears it,
+ * for a user who switched notifications off or a token that was revoked, and switches the token
+ * last registered off too. Call it again whenever the platform hands the app a new token.
  */
 export function setPushToken(
   client: ClientLike,
   token: string | null,
-  provider: "apns" | "fcm" | "expo",
+  provider: PushProvider,
+  options: PushTokenOptions = {},
 ): Promise<void> {
   if (!on(client, "pushToken")) return Promise.resolve(); // switched off in the remote config
   const send = async () => {
-    if (token) await client.track("$push_token", { provider, token });
-    await client.track("identify", { "contact.push_token_present": token !== null && token !== "" });
+    if (token) {
+      registered.set(client, { token, provider, options });
+      await client.track("$push_token", tokenAttrs(token, provider, options));
+    } else {
+      const last = registered.get(client);
+      registered.delete(client);
+      if (last) {
+        const off = { ...last.options, subscribed: false };
+        await client.track("$push_token", tokenAttrs(last.token, last.provider, off));
+      }
+    }
+    await client.track("identify", {
+      "contact.push_token_present": token !== null && token !== "" && options.subscribed !== false,
+    });
   };
   return send();
+}
+
+/**
+ * Tells Bivrotha whether the person allows notifications on this install, for the token last given
+ * to `setPushToken`: false stops push sends to this device (the token is kept), true turns them on
+ * again. Nothing is sent when no token was registered yet.
+ */
+export function setPushSubscribed(client: ClientLike, subscribed: boolean): Promise<void> {
+  const last = registered.get(client);
+  if (!last || !on(client, "pushToken")) return Promise.resolve();
+  last.options = { ...last.options, subscribed };
+  return (async () => {
+    await client.track("$push_token", tokenAttrs(last.token, last.provider, last.options));
+    await client.track("identify", { "contact.push_token_present": subscribed });
+  })();
+}
+
+/** A notification, its response or just its data: whatever carries the data Bivrotha attached. */
+export type PushPayload = Record<string, unknown> | null | undefined;
+
+/** The data object of a notification in the shapes the push libraries hand over. */
+function pushData(p: PushPayload): Record<string, unknown> | undefined {
+  const isObj = (v: unknown): v is Record<string, unknown> =>
+    !!v && typeof v === "object" && !Array.isArray(v);
+  const queue: unknown[] = [p];
+  for (let i = 0; i < queue.length && i < 8; i++) {
+    const v = queue[i];
+    if (!isObj(v)) continue;
+    if (typeof v.bivrotha_message_id === "string") return v;
+    queue.push(v.data, v.userInfo, v.response, v.notification, v.request, v.content);
+  }
+  return undefined;
+}
+
+/**
+ * Reports that the person opened a push notification: `push_opened` with the message, journey and
+ * step ids Bivrotha put in the notification's data. Pass what your push library gives you when the
+ * notification is tapped (the notification, its response or its data). Resolves false, sending
+ * nothing, for a notification that Bivrotha did not send.
+ */
+export async function trackPushOpened(client: ClientLike, payload: PushPayload): Promise<boolean> {
+  const d = pushData(payload);
+  if (!d || !on(client, "pushToken")) return false;
+  const s = (k: string) => (typeof d[k] === "string" ? (d[k] as string) : undefined);
+  const attrs: Attrs = { message_id: d.bivrotha_message_id as string };
+  if (s("journey_id")) attrs.journey_id = s("journey_id");
+  if (s("step")) attrs.step = s("step");
+  await client.track("push_opened", attrs);
+  return true;
 }
 
 /** A feature is on unless the remote config switched it off (or the client cannot say). */
