@@ -2,6 +2,25 @@
 // `mobile.rules` vectors of sdk/conformance.json, so a rule drops or redacts the same events
 // on the web and in an app.
 
+/** The guidance for one SDK in `RemoteConfig.sdkVersions`. */
+export interface SdkVersionGuidance {
+  minSupported?: string;
+  recommended?: string;
+  /** Shown next to the log line. */
+  message?: string;
+}
+
+export type SdkStatusName = "ok" | "update_recommended" | "below_min_supported";
+
+/** What `sdkStatus()` returns: this SDK against the version guidance of the remote config. */
+export interface SdkStatus {
+  name: string;
+  version: string;
+  status: SdkStatusName;
+  minSupported: string | null;
+  recommended: string | null;
+}
+
 /** Per-property document served by `GET /v1/sdk-config?k=` and edited via `PUT /api/v1/sdk-config`. */
 export interface RemoteConfig {
   /** Kill switch: false stops all collection for the property. */
@@ -20,6 +39,12 @@ export interface RemoteConfig {
   redact?: string[];
   /** Overrides the `batchSize` and `flushIntervalMs` options. */
   batch?: { size?: number; intervalMs?: number };
+  /**
+   * Version guidance per SDK name (`provenance.sdk`, here `bivrotha-react-native`). Below
+   * `minSupported` the SDK warns once per process (`sdk_below_min_supported`), below `recommended`
+   * it logs one line (`sdk_update_recommended`); neither stops sending. See `sdkStatus()`.
+   */
+  sdkVersions?: Record<string, SdkVersionGuidance>;
   /** Overrides the edge endpoint (for example a regional host). Ignored when `proxy` is set. */
   endpoint?: string;
   /** Event glob to the purpose it needs. Parsed and cached; this release does not apply it. */
@@ -141,6 +166,7 @@ export function parseConfig(doc: unknown): RemoteConfig {
     batch,
     purposes,
     features,
+    sdkVersions,
     ...rest
   } = doc;
   const out: RemoteConfig = {};
@@ -175,10 +201,77 @@ export function parseConfig(doc: unknown): RemoteConfig {
     for (const [name, on] of Object.entries(features))
       if (typeof on === "boolean") out.features[name] = on;
   }
+  if (isObj(sdkVersions)) {
+    out.sdkVersions = {};
+    for (const [name, g] of Object.entries(sdkVersions)) {
+      if (!isObj(g)) continue;
+      const e: SdkVersionGuidance = {};
+      for (const k of ["minSupported", "recommended", "message"] as const)
+        if (typeof g[k] === "string") e[k] = g[k];
+      out.sdkVersions[name] = e;
+    }
+  }
   if (isObj(purposes)) {
     out.purposes = {};
     for (const [glob, p] of Object.entries(purposes))
       if (typeof p === "string") out.purposes[glob] = p;
   }
   return out;
+}
+
+// ---- version guidance (DX-56) ----
+
+export const STABILITY_URL = "https://bivrotha.com/docs/sdk-stability";
+
+const triple = (v: string): number[] => {
+  const m = /^(\d+)(?:\.(\d+))?(?:\.(\d+))?/.exec(v.trim());
+  return m ? [Number(m[1]), Number(m[2] ?? 0), Number(m[3] ?? 0)] : [0, 0, 0];
+};
+
+/** Orders two semver strings (-1, 0, 1) by number; a prerelease sorts before its release. */
+export function compareVersions(a: string, b: string): number {
+  const x = triple(a);
+  const y = triple(b);
+  for (let i = 0; i < 3; i++) {
+    const d = (x[i] as number) - (y[i] as number);
+    if (d !== 0) return d < 0 ? -1 : 1;
+  }
+  return a.includes("-") === b.includes("-") ? 0 : a.includes("-") ? -1 : 1;
+}
+
+/** This SDK's standing against `sdkVersions[name]`; `ok` when the config has no entry for it. */
+export function sdkStatusOf(cfg: RemoteConfig, name: string, version: string): SdkStatus {
+  const g = cfg.sdkVersions?.[name];
+  const minSupported = g?.minSupported ?? null;
+  const recommended = g?.recommended ?? null;
+  let status: SdkStatusName = "ok";
+  if (minSupported && compareVersions(version, minSupported) < 0) status = "below_min_supported";
+  else if (recommended && compareVersions(version, recommended) < 0) status = "update_recommended";
+  return { name, version, status, minSupported, recommended };
+}
+
+/** Codes already logged by this process: one line per code however often the config reloads. */
+const told = new Set<string>();
+
+/** Forgets what was logged (tests). */
+export const resetSdkVersionNotices = (): void => told.clear();
+
+/** The line a status calls for, or undefined (`ok`, or already told). Marks it as told. */
+export function sdkVersionNotice(
+  cfg: RemoteConfig,
+  st: SdkStatus,
+): { level: "warn" | "info"; line: string } | undefined {
+  if (st.status === "ok") return undefined;
+  const below = st.status === "below_min_supported";
+  const code = below ? "sdk_below_min_supported" : "sdk_update_recommended";
+  if (told.has(code)) return undefined;
+  told.add(code);
+  const message = cfg.sdkVersions?.[st.name]?.message;
+  const need = below
+    ? `is older than the oldest supported version ${st.minSupported}`
+    : `is older than the recommended version ${st.recommended}`;
+  return {
+    level: below ? "warn" : "info",
+    line: `${code}: ${st.name} ${st.version} ${need}.${message ? ` ${message}` : ""} ${STABILITY_URL}`,
+  };
 }

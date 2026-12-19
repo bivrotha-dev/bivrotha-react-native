@@ -14,6 +14,9 @@ import {
   type RemoteConfig,
   redact,
   rejectReason,
+  type SdkStatus,
+  sdkStatusOf,
+  sdkVersionNotice,
   versionKilled,
 } from "./rules.js";
 import type { Storage } from "./storage.js";
@@ -661,6 +664,8 @@ export function toRecItem(raw: RawItem & Record<string, unknown>): RecItem | nul
 }
 
 export const SDK_VERSION = "0.5.0";
+/** `provenance.sdk` of every event this SDK builds. */
+const SDK_NAME = "bivrotha-react-native";
 const DEFAULT_ENDPOINT = "https://edge.bivrotha.com";
 /** A region of the generated REGIONS table (sdk/surface.json "regions"). */
 export type Region = keyof typeof REGIONS;
@@ -1315,6 +1320,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   async #applyConfig(next: RemoteConfig, fresh: boolean): Promise<void> {
     this.#cfg = next;
     this.#log.debug("config", next);
+    if (fresh) this.#noteVersion(next);
     const granted = this.#status === "granted";
     if (fresh && granted) await this.#o.storage.setItem(CKEY, JSON.stringify(next));
     // kill switch (whole property, or this SDK version): nothing is held either
@@ -1323,6 +1329,24 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       this.#disarm();
       if (granted) await this.#serial(() => this.#queue.clear());
     }
+  }
+
+  /** One warning or info line per process when this SDK is behind the guidance (DX-56). */
+  #noteVersion(cfg: RemoteConfig): void {
+    if (this.#o.debug === "silent") return;
+    const n = sdkVersionNotice(cfg, sdkStatusOf(cfg, SDK_NAME, SDK_VERSION));
+    if (!n) return;
+    // not through the level filter: at the default level the one line is still shown
+    (this.#o.logger ?? console)[n.level]("[bivrotha]", n.line);
+  }
+
+  /**
+   * This SDK against the version guidance of the remote config (`sdkVersions`): `ok`,
+   * `update_recommended` or `below_min_supported`, with the limits. `ok` until the config has
+   * loaded. The SDK itself only logs once and keeps sending.
+   */
+  sdkStatus(): SdkStatus {
+    return sdkStatusOf(this.#cfg, SDK_NAME, SDK_VERSION);
   }
 
   /** The remote config in force: the last one fetched, or the cached one after a cold start. */
@@ -2094,7 +2118,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       context,
       ...((to?.groupId ?? this.#o.groupId) ? { groupId: to?.groupId ?? this.#o.groupId } : {}),
       attributes: { ...attributes, ...extra },
-      provenance: { sdk: "bivrotha-react-native", sdkVersion: SDK_VERSION },
+      provenance: { sdk: SDK_NAME, sdkVersion: SDK_VERSION },
       ...(traceparent ? { traceparent } : {}),
       // the revoke notice carries no actor
       ...(eventName !== "consent.revoke" && (to?.actor ?? this.#o.actor)
@@ -2157,6 +2181,15 @@ export {
   setPushToken,
 } from "./lifecycle.js";
 export type { RemoteConfig } from "./rules.js";
-export { globMatch, parseConfig, redact, rejectReason, unit, versionKilled } from "./rules.js";
+export {
+  globMatch,
+  parseConfig,
+  redact,
+  rejectReason,
+  type SdkStatus,
+  type SdkVersionGuidance,
+  unit,
+  versionKilled,
+} from "./rules.js";
 export type { KeyValueLike, SqlDatabaseLike, Storage } from "./storage.js";
 export { mmkvStorage, sqliteStorage } from "./storage.js";
