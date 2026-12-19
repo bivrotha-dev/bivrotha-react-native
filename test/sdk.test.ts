@@ -156,6 +156,20 @@ it("revoke purges storage and notifies", async () => {
   expect(e.got.at(-1)?.body.events[0]?.eventName).toBe("consent.revoke");
 });
 
+it("withdrawing personalization notifies the edge for that purpose only and keeps the queue (CS-35)", async () => {
+  const e = edge();
+  const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: e.f, logger: quiet });
+  await c.setConsent("granted");
+  await c.setPersonalization(true);
+  await c.setPersonalization(false);
+  const notice = e.got.flatMap((x) => x.body.events).find((x) => x.eventName === "consent.revoke");
+  expect(notice?.attributes.purposes).toEqual(["personalization"]);
+  expect(c.consent).toBe("granted");
+  e.got.length = 0;
+  await c.setPersonalization(false); // already off: nothing to tell
+  expect(e.got).toEqual([]);
+});
+
 it("identify scopes later events to the account", async () => {
   const e = edge();
   const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: e.f });

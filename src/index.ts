@@ -1193,11 +1193,19 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
 
   /** Grants or withdraws the personalization purpose (flags, features, recommendations). */
   async setPersonalization(on: boolean): Promise<void> {
+    const was = this.#personalization;
     this.#personalization = on;
     if (!on) this.#flags = undefined;
     if (this.#status === "granted") {
       if (on) await this.#o.storage.setItem(PKEY, "1");
       else await this.#o.storage.removeItem(PKEY);
+      // Withdrawing one purpose tells the edge to revoke just that one (CS-35). Queued events carry
+      // the analytics purpose only, so there is nothing to drop from the queue.
+      if (was && !on) {
+        await this.#post([
+          this.#make("consent.revoke", { purposes: ["personalization"] }),
+        ]).catch(() => {});
+      }
     }
   }
 
