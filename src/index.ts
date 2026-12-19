@@ -177,7 +177,7 @@ export function toRecItem(raw: RawItem & Record<string, unknown>): RecItem | nul
   return out;
 }
 
-export const SDK_VERSION = "0.3.0";
+export const SDK_VERSION = "0.4.0";
 const QKEY = "bvr_q";
 const AKEY = "bvr_aid";
 const PKEY = "bvr_pz";
