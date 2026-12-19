@@ -347,10 +347,10 @@ export interface Options {
   /** Whether the personalization purpose is already granted (see `consent`). Default false. */
   personalization?: boolean;
   /**
-   * Oldest event, in ms, still sent. Default 30 days, the edge's own limit (`maxEventAgeSeconds`
-   * of GET /v1/limits); older queued events are dropped at flush (the edge refuses them as
-   * `max_age`) and counted in `droppedExpired`. History older than that goes through POST
-   * /v1/import from your server.
+   * Oldest event, in ms, still sent. Default 395 days, the edge's own limit
+   * (`maxBackfillAgeSeconds` of GET /v1/limits): an event older than 30 days is taken on the
+   * edge's backfill lane (not billed), one older than 395 days is dropped at flush (the edge
+   * refuses it as `max_age`) and counted in `droppedExpired`.
    */
   maxEventAgeMs?: number;
 }
@@ -690,8 +690,8 @@ const AKEY = "bvr_aid";
 const FKEY = "bvr_fid";
 const PKEY = "bvr_pz";
 const ACKEY = "bvr_acc";
-/** The edge refuses a live event older than this (normalize.go `max_age`); the default of GET /v1/limits. */
-const DEFAULT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+/** The edge refuses an event older than this (`max_age`); GET /v1/limits `maxBackfillAgeSeconds`. Older than 30 days goes on its backfill lane. */
+const DEFAULT_MAX_AGE_MS = 395 * 24 * 60 * 60 * 1000;
 /** A screen name that holds a UUID or a run of 6+ digits is a resolved path, not a template. */
 const RESOLVED_SCREEN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d{6,}/i;
 declare const __DEV__: boolean | undefined;
@@ -982,6 +982,12 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   #droppedExpired = 0;
   /** Set by the first 421 wrong_region: the client has stopped for this run of the app (CS-56). */
   #halted: WrongRegion | undefined;
+  /**
+   * The accounts identified on this device, in order, kept in memory so the cap holds while
+   * consent is not granted and nothing may be stored (EV-Q18). With consent granted the stored
+   * list is the one that counts and this mirrors it.
+   */
+  #accounts: string[] = [];
 
   constructor(o: Options) {
     this.#o = o;
@@ -1166,6 +1172,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       await this.#flush();
     } else if (s !== "granted" && was === "granted") {
       this.#mem = [];
+      this.#accounts = []; // the list of accounts on this device goes with the stored one
       this.#personalization = false;
       this.#flags = undefined;
       this.#disarm();
@@ -1291,15 +1298,22 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     await this.#track("identify", {}, options);
   }
 
-  /** Accounts linked to this device; past the cap the device gets a fresh anonymous id (ID-4). */
+  /**
+   * Accounts linked to this device; past the cap the device gets a fresh anonymous id (ID-4). The
+   * list is stored while consent is granted; otherwise it is kept in memory only, so the cap also
+   * holds for the session while the status is unknown or denied.
+   */
   async #deviceAccount(id: string): Promise<void> {
     const granted = this.#status === "granted";
-    let list: string[] = [];
-    try {
-      const saved = granted ? JSON.parse((await this.#o.storage.getItem(ACKEY)) ?? "[]") : [];
-      if (Array.isArray(saved)) list = saved.filter((x): x is string => typeof x === "string");
-    } catch {
-      // corrupt: start over
+    let list: string[] = this.#accounts;
+    if (granted) {
+      try {
+        const raw = await this.#o.storage.getItem(ACKEY);
+        const saved = raw === null ? list : JSON.parse(raw);
+        list = Array.isArray(saved) ? saved.filter((x): x is string => typeof x === "string") : [];
+      } catch {
+        list = []; // corrupt: start over
+      }
     }
     if (list.includes(id)) return;
     const cap = this.#cfg.maxAccountsPerDevice ?? this.#o.maxAccountsPerDevice ?? 3;
@@ -1310,7 +1324,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       if (granted) await this.#o.storage.setItem(AKEY, this.#anon);
       list = list.slice(list.length - cap + 1); // forget the oldest so the list stays at the cap
     }
-    list.push(id);
+    list = [...list, id];
+    this.#accounts = list;
     if (granted) await this.#o.storage.setItem(ACKEY, JSON.stringify(list));
   }
 
