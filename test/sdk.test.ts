@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import whole from "../../conformance.json" with { type: "json" };
 import vectors from "../../flags-v2-vectors.json" with { type: "json" };
 import {
+  type Actor,
   type AppStateLike,
   attachLifecycle,
   Bivrotha,
@@ -166,7 +167,14 @@ it("identify scopes later events to the account", async () => {
 });
 
 // The mobile section of the one conformance file, shared with every mobile SDK: sdk/conformance.json
-type Step = { do: string; name?: string; state?: string; times?: number; ms?: number };
+type Step = {
+  do: string;
+  name?: string;
+  state?: string;
+  times?: number;
+  ms?: number;
+  actor?: Actor;
+};
 type RuleVector = {
   name: string;
   config: RemoteConfig;
@@ -191,12 +199,13 @@ const shared = whole.mobile as unknown as {
       storageEmpty?: boolean;
       queueEmpty?: boolean;
       errors?: string[];
+      actors?: Record<string, Actor | null>;
     };
   }[];
 };
 
 /** What this runner can do; a case that `requires` anything else is skipped. */
-const ABILITIES = ["timer"];
+const ABILITIES = ["timer", "actor"];
 const runnable = shared.cases.filter((c) => (c.requires ?? []).every((r) => ABILITIES.includes(r)));
 
 it("runs every shared mobile case, the timer cases included", () => {
@@ -232,7 +241,8 @@ it.each(runnable)("conformance: $name", async ({ steps, expect: want }) => {
   let c = mk();
   for (const st of steps) {
     if (st.do === "track")
-      for (let i = 0; i < (st.times ?? 1); i++) await c.track(st.name as string);
+      for (let i = 0; i < (st.times ?? 1); i++)
+        await c.track(st.name as string, {}, st.actor ? { actor: st.actor } : undefined);
     else if (st.do === "flush") await c.flush();
     else if (st.do === "consent") await c.setConsent(st.state as "granted" | "denied");
     else if (st.do === "net") net = st.state as string;
@@ -252,6 +262,10 @@ it.each(runnable)("conformance: $name", async ({ steps, expect: want }) => {
     expect(chunkKeys(s.m)).toEqual([]);
   }
   if (want.errors) expect(errors).toEqual(want.errors);
+  for (const [name, actor] of Object.entries(want.actors ?? {}))
+    expect(sent.flatMap((x) => x.events).find((e) => e.eventName === name)?.actor ?? null).toEqual(
+      actor,
+    );
   const inv = shared.invariants;
   for (const e of sent.flatMap((x) => x.events)) {
     expect(e.eventId).toMatch(new RegExp(inv.eventId));
@@ -1217,5 +1231,41 @@ it("toRecItem keeps relevance and the blend scores as typed fields, not catalog 
     scores: { caller: 1, personal: 0 },
     reason: { code: "candidate", text: "Selected for you" },
     fields: { title: "Boots" },
+  });
+});
+
+describe("actor (F-P10)", () => {
+  it("the client's actor is the default and a call's replaces it; none means a person", async () => {
+    const e = edge();
+    const c = new Bivrotha({
+      propertyKey: "pk",
+      storage: mem(),
+      fetch: e.f,
+      flushIntervalMs: 0,
+      actor: { kind: "automation", id: "rule_1" },
+    });
+    await c.setConsent("granted");
+    await c.track("a");
+    await c.track("b", {}, { actor: { kind: "agent", id: "agt_1", onBehalfOf: "acct_1" } });
+    await c.identify("acct_1", { actor: { kind: "staff", id: "st_9" } });
+    await c.group("g1", {}, { actor: { kind: "system" } });
+    await c.flush();
+    const [a, b, i, g] = e.got.flatMap((x) => x.body.events);
+    expect(a?.actor).toEqual({ kind: "automation", id: "rule_1" });
+    expect(b?.actor).toEqual({ kind: "agent", id: "agt_1", onBehalfOf: "acct_1" });
+    expect(i?.actor).toEqual({ kind: "staff", id: "st_9" });
+    expect(g?.actor).toEqual({ kind: "system" });
+
+    const plain = edge();
+    const p = new Bivrotha({
+      propertyKey: "pk",
+      storage: mem(),
+      fetch: plain.f,
+      flushIntervalMs: 0,
+    });
+    await p.setConsent("granted");
+    await p.track("a");
+    await p.flush();
+    expect(plain.got[0]?.body.events[0]?.actor).toBeUndefined();
   });
 });
