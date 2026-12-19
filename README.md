@@ -75,11 +75,11 @@ the device with the same FNV-1a bucketing as the engine, so a user sees the same
 
 ## Behaviour
 
-| State             | Memory                  | Disk                                                                                        | Network                                                 |
-| ----------------- | ----------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| `unknown` (start) | up to `maxQueue` events | nothing                                                                                     | nothing                                                 |
+| State             | Memory                  | Disk                                                                                          | Network                                                 |
+| ----------------- | ----------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `unknown` (start) | up to `maxQueue` events | nothing                                                                                       | nothing                                                 |
 | `granted`         | –                       | queue (`bvr_qi`, `bvr_q:<n>`), install id (`bvr_aid`), remote config (`bvr_cfg`), see Storage | `POST /v1/batch?k=<key>` in batches of `batchSize` (20) |
-| `denied`          | dropped                 | purged                                                                                      | one `consent.revoke` notice if previously granted       |
+| `denied`          | dropped                 | purged                                                                                        | one `consent.revoke` notice if previously granted       |
 
 ### When a batch is sent
 
@@ -99,12 +99,12 @@ happens, and at no other time:
 Delivery is at least once: a batch leaves the disk queue only after a 2xx or a permanent 4xx. Event
 ids are UUIDv7 and dedupe on the edge.
 
-| Answer                                 | What happens                                                                                                                                                                                               |
-| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 2xx                                    | the batch is removed                                                                                                                                                                                       |
+| Answer                                 | What happens                                                                                                                                                                                                                                                                                                                    |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2xx                                    | the batch is removed                                                                                                                                                                                                                                                                                                            |
 | 408, 429, 5xx                          | kept; retried after an exponential backoff with full jitter (up to 1 s, 2 s, 4 s ... capped at 60 s), or after the edge's `Retry-After` when that is longer. After `retry.maxRetries` (10) such answers in a row for one batch it is dropped and `onError` gets `{ kind: "send", events, status }`. `maxRetries: 0` never drops |
-| no answer (offline, DNS, timeout)      | kept; retried with the same backoff. Does **not** count toward `maxRetries`, so a long flight loses nothing                                                                                                  |
-| other 4xx (bad event, `413 too_large`) | the batch can never be accepted: it is removed and `onError` gets `{ kind: "send", events, status, code }` with the edge's `error` code                                                                     |
+| no answer (offline, DNS, timeout)      | kept; retried with the same backoff. Does **not** count toward `maxRetries`, so a long flight loses nothing                                                                                                                                                                                                                     |
+| other 4xx (bad event, `413 too_large`) | the batch can never be accepted: it is removed and `onError` gets `{ kind: "send", events, status, code }` with the edge's `error` code                                                                                                                                                                                         |
 
 Every request is aborted after `requestTimeoutMs` (default 10000). While a connectivity module
 reports the device offline (`setOnline(false)`), no timer runs and no request is made; without one,
@@ -165,14 +165,14 @@ Without a type argument any name and any attributes are accepted, as before.
 The queue is append-only chunks, so tracking an event costs the same whether 1 or 500 events are
 waiting: one small chunk and a tiny index are rewritten, nothing else is read.
 
-| Key           | Holds                                                                                   |
-| ------------- | --------------------------------------------------------------------------------------- |
-| `bvr_qi`      | queue index `{"h": head chunk, "t": tail chunk, "n": events held}`                      |
-| `bvr_q:<n>`   | one chunk: a JSON array of at most `batchSize` events. A batch is exactly the head chunk |
-| `bvr_aid`     | anonymous install id                                                                    |
-| `bvr_cfg`     | last remote config                                                                      |
-| `bvr_pz`      | personalization purpose granted                                                         |
-| `bvr_acc`     | accounts seen on this device (shared-device cap)                                        |
+| Key         | Holds                                                                                    |
+| ----------- | ---------------------------------------------------------------------------------------- |
+| `bvr_qi`    | queue index `{"h": head chunk, "t": tail chunk, "n": events held}`                       |
+| `bvr_q:<n>` | one chunk: a JSON array of at most `batchSize` events. A batch is exactly the head chunk |
+| `bvr_aid`   | anonymous install id                                                                     |
+| `bvr_cfg`   | last remote config                                                                       |
+| `bvr_pz`    | personalization purpose granted                                                          |
+| `bvr_acc`   | accounts seen on this device (shared-device cap)                                         |
 
 Nothing is written before consent, and revoking consent removes every key.
 
@@ -196,12 +196,12 @@ loses the events that are queued in the new layout at that moment.
 Storage adapters. `storage` is any object with `getItem`, `setItem` and `removeItem` returning
 promises; you pass the instance in, so this package depends on none of these libraries:
 
-| Library                                     | `storage:`                                                  |
-| ------------------------------------------- | ----------------------------------------------------------- |
-| `@react-native-async-storage/async-storage` | `AsyncStorage` (already the right shape)                    |
-| `react-native-mmkv`                         | `mmkvStorage(new MMKV())`                                   |
-| `expo-sqlite`                               | `sqliteStorage(await SQLite.openDatabaseAsync("bvr.db"))`   |
-| your own store                              | an object with the three methods                            |
+| Library                                     | `storage:`                                                |
+| ------------------------------------------- | --------------------------------------------------------- |
+| `@react-native-async-storage/async-storage` | `AsyncStorage` (already the right shape)                  |
+| `react-native-mmkv`                         | `mmkvStorage(new MMKV())`                                 |
+| `expo-sqlite`                               | `sqliteStorage(await SQLite.openDatabaseAsync("bvr.db"))` |
+| your own store                              | an object with the three methods                          |
 
 `mmkvStorage` takes anything with `getString`, `set` and `delete` (or `remove`). `sqliteStorage`
 takes anything with `runAsync`, `getFirstAsync` and `execAsync`, and keeps everything in one table,
@@ -209,47 +209,47 @@ takes anything with `runAsync`, `getFirstAsync` and `execAsync`, and keeps every
 
 ## API
 
-| Member                                                                                            | Purpose                                                   |
-| ------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| `new Bivrotha<Events>({ propertyKey, storage, ...options })`                                      | client; options below                                     |
-| `setConsent(s)`, `consent`                                                                        | analytics consent: `"unknown" \| "granted" \| "denied"`   |
-| `setPersonalization(on)`, `personalization`                                                       | personalization purpose (persisted while granted)         |
-| `track(name, attrs?)`, `screen(name, attrs?)`, `identify(accountId)`, `reset()`, `flush()`        | collection                                                |
-| `setOnline(online)`, `resume()`, `destroy()`                                                      | connectivity input; foreground (config + flush); stop timer and sends |
-| `alias(previousId)`, `group(id, traits?)`                                                         | alias and group (`$group_id` on later events)             |
-| `refreshConfig()`, `config`                                                                       | `GET /v1/sdk-config` now; the config in force (see Remote config on mobile) |
-| `profile({ include?, keys?, explain? })`                                                          | `GET /v1/profiles/{subject}` (personalization consent)    |
-| `preferences.get()`, `.set(values)`, `.clear()`                                                   | `/v1/profiles/{subject}/preferences` (analytics consent)  |
-| `messages.list({ limit })`, `messages.markRead(ids)`                                              | `/v1/profiles/{subject}/messages[/read]`                  | in-app journey messages; analytics consent is enough |
-| `maxAccountsPerDevice` option (default 3)                                                         | shared devices: past the cap, a fresh anonymous id        |
-| `variant(key, { segments?, fallback? })`, `refreshFlags()`                                        | feature flags                                             |
-| `features(globs)`, `recommendations(body)`, `recommend({ candidateIds, limit? })`                 | profile and recommendations (the one recommend body)      |
-| `attachLifecycle(client, { AppState, Linking?, NetInfo? })`, `screenTracker`, `setPushToken`, `attributionFromUrl` | React Native glue                        |
-| `mmkvStorage(store)`, `sqliteStorage(db)`                                                         | storage adapters (see Storage)                            |
-| `uuidv7`, `bucket`, `evaluate`, `globMatch`, `rejectReason`, `redact`, `parseConfig`, `proxyEndpoint` | pure helpers (exported for tests)                     |
+| Member                                                                                                             | Purpose                                                                     |
+| ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| `new Bivrotha<Events>({ propertyKey, storage, ...options })`                                                       | client; options below                                                       |
+| `setConsent(s)`, `consent`                                                                                         | analytics consent: `"unknown" \| "granted" \| "denied"`                     |
+| `setPersonalization(on)`, `personalization`                                                                        | personalization purpose (persisted while granted)                           |
+| `track(name, attrs?)`, `screen(name, attrs?)`, `identify(accountId)`, `reset()`, `flush()`                         | collection                                                                  |
+| `setOnline(online)`, `resume()`, `destroy()`                                                                       | connectivity input; foreground (config + flush); stop timer and sends       |
+| `alias(previousId)`, `group(id, traits?)`                                                                          | alias and group (`$group_id` on later events)                               |
+| `refreshConfig()`, `config`                                                                                        | `GET /v1/sdk-config` now; the config in force (see Remote config on mobile) |
+| `profile({ include?, keys?, explain? })`                                                                           | `GET /v1/profiles/{subject}` (personalization consent)                      |
+| `preferences.get()`, `.set(values)`, `.clear()`                                                                    | `/v1/profiles/{subject}/preferences` (analytics consent)                    |
+| `messages.list({ limit })`, `messages.markRead(ids)`                                                               | `/v1/profiles/{subject}/messages[/read]`                                    | in-app journey messages; analytics consent is enough |
+| `maxAccountsPerDevice` option (default 3)                                                                          | shared devices: past the cap, a fresh anonymous id                          |
+| `variant(key, { segments?, fallback? })`, `refreshFlags()`                                                         | feature flags                                                               |
+| `features(globs)`, `recommendations(body)`, `recommend({ candidateIds, limit? })`                                  | profile and recommendations (the one recommend body)                        |
+| `attachLifecycle(client, { AppState, Linking?, NetInfo? })`, `screenTracker`, `setPushToken`, `attributionFromUrl` | React Native glue                                                           |
+| `mmkvStorage(store)`, `sqliteStorage(db)`                                                                          | storage adapters (see Storage)                                              |
+| `uuidv7`, `bucket`, `evaluate`, `globMatch`, `rejectReason`, `redact`, `parseConfig`, `proxyEndpoint`              | pure helpers (exported for tests)                                           |
 
 Options (the names and meanings of the browser SDK, `@bivrotha/sdk`):
 
-| Option                 | Default                      | Meaning                                                                                              |
-| ---------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `propertyKey`          | required                     | public property key                                                                                  |
-| `storage`              | required                     | where the queue and ids live (see Storage)                                                           |
-| `endpoint`             | `https://edge.bivrotha.com`  | edge base URL; a remote `endpoint` (regional host) overrides it                                      |
-| `proxy`                | –                            | first-party base URL (https); replaces `endpoint` and the remote `endpoint`                          |
-| `batchSize`            | 20                           | events per request and per stored chunk; remote `batch.size` overrides                               |
-| `flushIntervalMs`      | 5000                         | delay before a partial batch is sent; 0 = no timer; remote `batch.intervalMs` overrides              |
-| `maxQueue`             | 500                          | events held; oldest dropped first                                                                    |
-| `maxEventBytes`        | 12288                        | largest serialized event; a larger one is dropped and reported                                       |
-| `retry`                | `{ maxRetries: 10, baseDelayMs: 1000, maxDelayMs: 60000 }` | backoff for 408, 429, 5xx; `maxRetries: 0` never drops a batch         |
-| `requestTimeoutMs`     | 10000                        | every request is aborted after this long                                                             |
-| `sampleRate`           | 1                            | 0..1 share of installs whose events are sent; a remote `sampling.default` overrides                  |
-| `sessionTimeoutMs`     | 1800000 (30 min)             | inactivity after which events get a new `$session_id`; a cold start is always a new session          |
-| `remoteConfig`         | `true`                       | read the remote config at the first grant and on every foreground                                    |
-| `beforeSend`           | –                            | `(event) => event \| null`: edit or drop each event, after the remote rules                          |
-| `onError`              | –                            | `({ kind, error, events?, status?, code? })`; kinds: `send`, `config`, `flags`, `hook`, `too_large`, `queue_overflow`, `queue_corrupt` |
-| `debug`, `logger`      | `"warn"`, `console`          | `true` or a level (`silent`, `error`, `warn`, `info`, `debug`); your own logger                      |
-| `maxAccountsPerDevice` | 3                            | shared devices: past the cap, a fresh anonymous id; remote value overrides                           |
-| `visitorToken`, `locale`, `fetch`, `now` | –          | visitor token for profile reads; `context.locale`; test seams                                        |
+| Option                                   | Default                                                    | Meaning                                                                                                                                |
+| ---------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `propertyKey`                            | required                                                   | public property key                                                                                                                    |
+| `storage`                                | required                                                   | where the queue and ids live (see Storage)                                                                                             |
+| `endpoint`                               | `https://edge.bivrotha.com`                                | edge base URL; a remote `endpoint` (regional host) overrides it                                                                        |
+| `proxy`                                  | –                                                          | first-party base URL (https); replaces `endpoint` and the remote `endpoint`                                                            |
+| `batchSize`                              | 20                                                         | events per request and per stored chunk; remote `batch.size` overrides                                                                 |
+| `flushIntervalMs`                        | 5000                                                       | delay before a partial batch is sent; 0 = no timer; remote `batch.intervalMs` overrides                                                |
+| `maxQueue`                               | 500                                                        | events held; oldest dropped first                                                                                                      |
+| `maxEventBytes`                          | 12288                                                      | largest serialized event; a larger one is dropped and reported                                                                         |
+| `retry`                                  | `{ maxRetries: 10, baseDelayMs: 1000, maxDelayMs: 60000 }` | backoff for 408, 429, 5xx; `maxRetries: 0` never drops a batch                                                                         |
+| `requestTimeoutMs`                       | 10000                                                      | every request is aborted after this long                                                                                               |
+| `sampleRate`                             | 1                                                          | 0..1 share of installs whose events are sent; a remote `sampling.default` overrides                                                    |
+| `sessionTimeoutMs`                       | 1800000 (30 min)                                           | inactivity after which events get a new `$session_id`; a cold start is always a new session                                            |
+| `remoteConfig`                           | `true`                                                     | read the remote config at the first grant and on every foreground                                                                      |
+| `beforeSend`                             | –                                                          | `(event) => event \| null`: edit or drop each event, after the remote rules                                                            |
+| `onError`                                | –                                                          | `({ kind, error, events?, status?, code? })`; kinds: `send`, `config`, `flags`, `hook`, `too_large`, `queue_overflow`, `queue_corrupt` |
+| `debug`, `logger`                        | `"warn"`, `console`                                        | `true` or a level (`silent`, `error`, `warn`, `info`, `debug`); your own logger                                                        |
+| `maxAccountsPerDevice`                   | 3                                                          | shared devices: past the cap, a fresh anonymous id; remote value overrides                                                             |
+| `visitorToken`, `locale`, `fetch`, `now` | –                                                          | visitor token for profile reads; `context.locale`; test seams                                                                          |
 
 A property on a regional host needs nothing in the app: the remote `endpoint` carries the host and
 the SDK applies it.

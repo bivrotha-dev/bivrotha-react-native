@@ -885,10 +885,13 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   #schedule(ms: number): void {
     if (this.#timer !== undefined || this.#destroyed || !this.#online) return;
     // setTimeout takes a signed 32-bit delay; a longer one would fire at once
-    this.#timer = setTimeout(() => {
-      this.#timer = undefined;
-      this.#flushSoon();
-    }, Math.min(ms, 2_147_483_647));
+    this.#timer = setTimeout(
+      () => {
+        this.#timer = undefined;
+        this.#flushSoon();
+      },
+      Math.min(ms, 2_147_483_647),
+    );
   }
 
   /** Arms the partial-batch timer: flushIntervalMs after the first unsent event. */
