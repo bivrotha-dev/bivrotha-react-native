@@ -6,6 +6,12 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- Native apps and the public key (CS-80): every request carries `X-Bivrotha-App` (option `appId`,
+  default read from expo-application or react-native-device-info). Option `attest` takes a function
+  that has the platform vouch for the install (iOS App Attest, Android Play Integrity) over the
+  edge's challenge; the SDK swaps the proof for an app token (`POST /v1/app-tokens`), keeps it until
+  a minute before it ends, sends it as `X-Bivrotha-App-Token` and gets a new one when the edge
+  answers `app_token_required` or `app_token_invalid`. New types `AppAttestor` and `AppAttestation`.
 - `routeTemplate(segments)` and `segmentScreenTracker(client)`: Expo Router screens by route template.
   A resolved-looking screen name is marked `screen_unresolved` and warned about in `__DEV__`.
 - Remote `features` switches (`lifecycle`, `deepLinks`, `screens`, `pushToken`, `flags`,
