@@ -1,0 +1,160 @@
+// Remote-config rules, identical to the browser SDK (sdk/js/src/core/rules.ts). Both run the
+// `mobile.rules` vectors of sdk/conformance.json, so a rule drops or redacts the same events
+// on the web and in an app.
+
+/** Per-property document served by `GET /v1/sdk-config?k=` and edited via `PUT /api/v1/sdk-config`. */
+export interface RemoteConfig {
+  /** Kill switch: false stops all collection for the property. */
+  enabled?: boolean;
+  /** Events never sent (kill switch per event). Supports `*` globs. */
+  disabledEvents?: string[];
+  /** SDK versions that must not collect: exact ("0.2.0") or prefix ("0.1"). */
+  disabledSdkVersions?: string[];
+  /** If set, only these events are sent (globs). */
+  allowEvents?: string[];
+  /** Events dropped (globs). */
+  denyEvents?: string[];
+  /** Sampling: `default` rate and per-event overrides (0..1, sticky per anonymous id). */
+  sampling?: { default?: number; events?: Record<string, number> };
+  /** Attribute keys removed before sending; dotted paths, `*` matches one segment. */
+  redact?: string[];
+  /** Overrides the `batchSize` and `flushIntervalMs` options. */
+  batch?: { size?: number; intervalMs?: number };
+  /** Overrides the edge endpoint (for example a regional host). Ignored when `proxy` is set. */
+  endpoint?: string;
+  /** Event glob to the purpose it needs. Parsed and cached; this release does not apply it. */
+  purposes?: Record<string, string>;
+  /** Overrides the `maxAccountsPerDevice` option. */
+  maxAccountsPerDevice?: number;
+  /** Browser-only keys; carried as received. */
+  autocapture?: unknown;
+  plugins?: unknown;
+  slots?: unknown;
+  sdk?: unknown;
+  flagsStream?: unknown;
+  [k: string]: unknown;
+}
+
+/** 'interest.*' style glob: '*' matches any run of characters. */
+export function globMatch(pattern: string, s: string): boolean {
+  const re = pattern
+    .split("*")
+    .map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+    .join(".*");
+  return new RegExp(`^${re}$`).test(s);
+}
+
+export const matchAny = (patterns: string[] | undefined, s: string): boolean =>
+  !!patterns?.some((p) => globMatch(p, s));
+
+/** Stable 0..1 bucket (FNV-1a 32) so sampling is sticky per anonymous id and event. */
+export function unit(...parts: string[]): number {
+  let h = 0x811c9dc5;
+  for (const ch of parts.join("\u0000")) {
+    h ^= ch.charCodeAt(0);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h / 2 ** 32;
+}
+
+/** True if `version` is listed exactly or under a listed prefix ("0.1" kills 0.1.x). */
+export const versionKilled = (version: string, list: string[] | undefined): boolean =>
+  !!list?.some((v) => version === v || version.startsWith(`${v}.`));
+
+/** Removes dotted attribute paths; '*' matches any one key at that level. Returns a copy. */
+export function redact(
+  attrs: Record<string, unknown>,
+  paths: string[] | undefined,
+): Record<string, unknown> {
+  if (!paths?.length) return attrs;
+  // JSON round trip: attributes are sent as JSON anyway and may hold functions.
+  const out = JSON.parse(JSON.stringify(attrs)) as Record<string, unknown>;
+  for (const p of paths) strip(out, p.split("."));
+  return out;
+}
+
+function strip(obj: unknown, parts: string[]): void {
+  if (!obj || typeof obj !== "object") return;
+  const [head, ...rest] = parts;
+  if (head === undefined) return;
+  const rec = obj as Record<string, unknown>;
+  for (const k of head === "*" ? Object.keys(rec) : [head]) {
+    if (!(k in rec)) continue;
+    if (rest.length === 0) Reflect.deleteProperty(rec, k);
+    else strip(rec[k], rest);
+  }
+}
+
+/**
+ * Why an event must not be sent under this config, or null to send it.
+ * Order: property kill, SDK version kill, event kill, allow list, deny list, sampling.
+ */
+export function rejectReason(
+  cfg: RemoteConfig,
+  name: string,
+  sdkVersion: string,
+  visitor: string,
+  localRate = 1,
+): string | null {
+  if (cfg.enabled === false) return "property_disabled";
+  if (versionKilled(sdkVersion, cfg.disabledSdkVersions)) return "sdk_version_disabled";
+  if (matchAny(cfg.disabledEvents, name)) return "event_disabled";
+  if (cfg.allowEvents?.length && !matchAny(cfg.allowEvents, name)) return "not_allowed";
+  if (matchAny(cfg.denyEvents, name)) return "denied";
+  // Consent events are never sampled out: they change what may be stored.
+  if (name.startsWith("consent.")) return null;
+  const per = cfg.sampling?.events?.[name];
+  // Per-event rates bucket by id+event; the default rate keeps one install's whole stream together.
+  if (per !== undefined) return per < 1 && unit(visitor, name) >= per ? "sampled" : null;
+  const rate = cfg.sampling?.default ?? localRate;
+  return rate < 1 && unit(visitor) >= rate ? "sampled" : null;
+}
+
+const strings = (v: unknown): string[] | undefined =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : undefined;
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === "object" && !Array.isArray(v);
+const num = (v: unknown): number | undefined =>
+  typeof v === "number" && Number.isFinite(v) ? v : undefined;
+
+const LISTS = ["disabledEvents", "disabledSdkVersions", "allowEvents", "denyEvents", "redact"];
+
+/**
+ * A config document as received (network or cache) with every key this SDK applies checked for
+ * its type; a key of the wrong type is left out, so a bad document can never make track() throw.
+ */
+export function parseConfig(doc: unknown): RemoteConfig {
+  if (!isObj(doc)) return {};
+  const { enabled, endpoint, maxAccountsPerDevice, sampling, batch, purposes, ...rest } = doc;
+  const out: RemoteConfig = {};
+  for (const [k, v] of Object.entries(rest)) {
+    if (!LISTS.includes(k)) out[k] = v;
+    else if (Array.isArray(v)) out[k] = strings(v);
+  }
+  if (typeof enabled === "boolean") out.enabled = enabled;
+  if (typeof endpoint === "string" && /^https?:\/\//i.test(endpoint)) out.endpoint = endpoint;
+  const cap = num(maxAccountsPerDevice);
+  if (cap !== undefined) out.maxAccountsPerDevice = cap;
+  if (isObj(sampling)) {
+    const events: Record<string, number> = {};
+    for (const [name, v] of Object.entries(isObj(sampling.events) ? sampling.events : {})) {
+      const r = num(v);
+      if (r !== undefined) events[name] = r;
+    }
+    const def = num(sampling.default);
+    out.sampling = def === undefined ? { events } : { default: def, events };
+  }
+  if (isObj(batch)) {
+    const size = num(batch.size);
+    const intervalMs = num(batch.intervalMs);
+    out.batch = {};
+    if (size !== undefined && size >= 1) out.batch.size = Math.floor(size);
+    if (intervalMs !== undefined && intervalMs >= 0) out.batch.intervalMs = intervalMs;
+  }
+  if (isObj(purposes)) {
+    out.purposes = {};
+    for (const [glob, p] of Object.entries(purposes))
+      if (typeof p === "string") out.purposes[glob] = p;
+  }
+  return out;
+}

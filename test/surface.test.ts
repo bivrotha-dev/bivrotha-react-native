@@ -22,6 +22,9 @@ const mem = (m = new Map<string, string>()): Storage & { m: Map<string, string> 
 
 type Call = { url: string; method: string; body?: unknown };
 
+/** Attributes without the session id every event carries. */
+const noSession = ({ $session_id: _session, ...rest }: Record<string, unknown>) => rest;
+
 function edge(routes: Record<string, unknown>) {
   const calls: Call[] = [];
   const f: typeof fetch = async (u, init) => {
@@ -50,6 +53,7 @@ describe("personalization surface", () => {
       storage: mem(),
       fetch: e.f,
       endpoint: "https://e",
+      remoteConfig: false, // the config read is the one request consent alone allows
     });
     expect(await c.variant("checkout")).toBe("control");
     expect(await c.features(["*"])).toEqual({});
@@ -288,7 +292,10 @@ describe("lifecycle", () => {
       "app_opened",
       "deep_link_opened",
     ]);
-    expect(events[1]?.attributes).toEqual({ link: "myapp://product/1", utm_source: "mail" });
+    expect(noSession(events[1]?.attributes ?? {})).toEqual({
+      link: "myapp://product/1",
+      utm_source: "mail",
+    });
     expect(JSON.stringify(events)).not.toContain("secret");
     detach();
     expect(app.removed).toBe(true);
@@ -304,7 +311,7 @@ describe("lifecycle", () => {
 
   it("screenTracker emits once per route change with the previous screen", async () => {
     const e = edge({});
-    const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: e.f });
+    const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: e.f, remoteConfig: false });
     await c.setConsent("granted");
     let route = "Home";
     const onChange = screenTracker(c, { getCurrentRoute: () => ({ name: route }) });
@@ -319,7 +326,7 @@ describe("lifecycle", () => {
       (x) =>
         (x.body as { events: { eventName: string; attributes: Record<string, unknown> }[] }).events,
     );
-    expect(events.map((x) => x.attributes)).toEqual([
+    expect(events.map((x) => noSession(x.attributes))).toEqual([
       { screen: "Home" },
       { screen: "Cart", from: "Home" },
       { provider: "fcm", token: "tok" },

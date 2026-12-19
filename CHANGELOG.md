@@ -12,6 +12,48 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
   New types `Register`, `RegisteredEvents`, `RegisteredFlags`, `EventMap`, `FlagKey`,
   `FlagVariant`, `FlagValue`, `TrackArgs`. Without the file any name compiles, as before.
 
+## [0.5.0] - 2026-12-19
+
+### Added
+
+- Scheduled flush: a partial batch is sent `flushIntervalMs` (default 5000 ms, `0` = off) after its
+  first event, with one one-shot timer. The README lists every moment a batch is sent.
+- Backoff retry: 408, 429 and 5xx are retried with exponential backoff and full jitter (`retry`:
+  `maxRetries` 10, `baseDelayMs` 1000, `maxDelayMs` 60000), honouring `Retry-After`. A send that
+  gets no answer (offline, timeout) is retried too and does not count toward `maxRetries`.
+- `requestTimeoutMs` (default 10000): every request is aborted after it.
+- Connectivity input: `attachLifecycle(client, { AppState, Linking?, NetInfo? })` and
+  `client.setOnline(online)`. Offline, nothing is sent and no timer runs; back online, the queue is
+  flushed at once. Returning to the foreground re-reads the remote config and flushes
+  (`client.resume()`). `client.destroy()` stops the timer and all sending.
+- The browser SDK's options: `sampleRate`, `debug`, `logger`, `beforeSend`, `onError`,
+  `sessionTimeoutMs` (events now carry `$session_id`), `remoteConfig`, `proxy`.
+- Remote rules from `GET /v1/sdk-config`, fetched at the first consent grant and on every
+  foreground, cached under `bvr_cfg`: `disabledSdkVersions`, `disabledEvents`, `allowEvents`,
+  `denyEvents`, `sampling`, `redact`, `batch.size`, `batch.intervalMs`, `endpoint`. `RemoteConfig`
+  has the browser SDK's shape. Exported: `rejectReason`, `redact`, `parseConfig`, `unit`,
+  `versionKilled`, `proxyEndpoint`.
+- Typed events: `new Bivrotha<MyEvents>(...)` checks event names and attributes at compile time.
+- `maxEventBytes` (default 12288): a larger event is dropped at `track()` and reported.
+- Storage adapters `mmkvStorage(store)` and `sqliteStorage(db)`; AsyncStorage works as before.
+
+### Changed
+
+- The offline queue is stored as append-only chunks (`bvr_qi` and `bvr_q:<n>`) instead of one value
+  (`bvr_q`): tracking an event rewrites one small chunk whatever the queue length. A queue from an
+  older release is delivered on the first start and the old key removed. After a downgrade, events
+  queued in the new layout are not read by the older release.
+- The remote config is now read automatically, so deny lists, sampling and redaction set in the
+  dashboard take effect in the app. Set `remoteConfig: false` to keep the old behaviour.
+- A batch that answers 408, 429 or 5xx ten times in a row is dropped and reported to `onError`
+  (it used to wait for ever). `retry: { maxRetries: 0 }` keeps the old behaviour.
+- A batch the edge rejects for good (4xx) is reported to `onError` with the status and the edge's
+  `error` code (it used to be removed silently).
+- Past `maxQueue` the oldest whole chunk (up to `batchSize` events) is dropped and reported, where
+  one event at a time was dropped silently.
+- `refreshConfig()` reports a failure to `onError` (kind `config`) before rethrowing it.
+- Events tracked before consent on an install that already has an anonymous id now carry that id.
+
 ## [0.4.0] - 2026-12-18
 
 ### Added

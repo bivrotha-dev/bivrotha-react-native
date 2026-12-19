@@ -1,6 +1,15 @@
 // React Native glue with no import of "react-native": pass AppState and Linking in, so the
 // package stays zero-dependency and works under Expo, bare RN and tests alike.
-import type { Attrs, Bivrotha } from "./index";
+import type { Attrs } from "./index";
+
+/** What the glue needs from a client; every `Bivrotha<E>` fits. */
+export interface ClientLike {
+  track(name: string, attrs?: Attrs): Promise<void>;
+  screen(name: string, attrs?: Attrs): Promise<void>;
+  flush(): Promise<void>;
+  resume(): Promise<void>;
+  setOnline(online: boolean): void;
+}
 
 export interface AppStateLike {
   currentState?: string | null;
@@ -10,6 +19,13 @@ export interface AppStateLike {
 export interface LinkingLike {
   getInitialURL(): Promise<string | null>;
   addEventListener(type: "url", fn: (e: { url: string }) => void): { remove(): void };
+}
+
+/** A connectivity module: calls back on every change and returns its unsubscribe function. */
+export interface NetInfoLike {
+  addEventListener(
+    fn: (s: { isConnected: boolean | null; isInternetReachable?: boolean | null }) => void,
+  ): () => void;
 }
 
 const CAMPAIGN = ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"];
@@ -43,7 +59,7 @@ export function attributionFromUrl(url: string): Attrs {
 
 /** Records the device push token so journeys can reach this install; sent only after consent. */
 export function setPushToken(
-  client: Bivrotha,
+  client: ClientLike,
   token: string,
   provider: "apns" | "fcm" | "expo",
 ): Promise<void> {
@@ -51,21 +67,25 @@ export function setPushToken(
 }
 
 /**
- * Wires app lifecycle and deep links:
- * - `app_opened` on start (with `cold: true`) and on every return to foreground,
+ * Wires app lifecycle, deep links and connectivity:
+ * - `app_opened` on start (with `cold: true`) and on every return to foreground; a return also
+ *   re-reads the remote config and flushes (client.resume()),
  * - `app_backgrounded` and a flush when the app leaves the foreground,
- * - `deep_link_opened` with campaign attribution for the launch URL and every later link.
+ * - `deep_link_opened` with campaign attribution for the launch URL and every later link,
+ * - with `NetInfo`: nothing is sent and no retry is used up while the device is offline, and the
+ *   queue is flushed the moment it is back online (client.setOnline()).
  * Returns a function that removes every listener.
  */
 export function attachLifecycle(
-  client: Bivrotha,
-  rn: { AppState: AppStateLike; Linking?: LinkingLike },
+  client: ClientLike,
+  rn: { AppState: AppStateLike; Linking?: LinkingLike; NetInfo?: NetInfoLike },
 ): () => void {
   let last = rn.AppState.currentState ?? "active";
   void client.track("app_opened", { cold: true });
   const subs = [
     rn.AppState.addEventListener("change", (next) => {
-      if (next === "active" && last !== "active") void client.track("app_opened", { cold: false });
+      if (next === "active" && last !== "active")
+        void client.track("app_opened", { cold: false }).then(() => client.resume());
       else if (next !== "active" && last === "active") {
         void client.track("app_backgrounded").then(() => client.flush());
       }
@@ -79,6 +99,13 @@ export function attachLifecycle(
     rn.Linking.getInitialURL().then(opened, () => {});
     subs.push(rn.Linking.addEventListener("url", (e) => opened(e.url)));
   }
+  if (rn.NetInfo) {
+    // null = not known yet: treated as online, the send itself finds out
+    const remove = rn.NetInfo.addEventListener((s) =>
+      client.setOnline(s.isConnected !== false && s.isInternetReachable !== false),
+    );
+    subs.push({ remove });
+  }
   return () => {
     for (const s of subs) s.remove();
   };
@@ -89,7 +116,7 @@ export function attachLifecycle(
  * `onStateChange={screenTracker(client, navigationRef)}`. Emits screen_view on each route change.
  */
 export function screenTracker(
-  client: Bivrotha,
+  client: ClientLike,
   ref: { getCurrentRoute(): { name: string } | undefined },
 ): () => void {
   let prev: string | undefined;
