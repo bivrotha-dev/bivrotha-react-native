@@ -548,11 +548,54 @@ export interface RecItem {
   reason?: { code?: RecommendReasonCode; text?: string; itemId?: string; matched?: string[] };
   /** The stated preference keys that lifted this item (a preference rule matched). */
   preferences?: string[];
+  /** `true` on an item `topUp` added from a fallback strategy; its `reason.code` says which. */
+  fallback?: boolean;
   /** Provenance of the reason: first_party, profile_interests or catalog. */
   source?: "first_party" | "profile_interests" | "catalog";
   asOf?: string;
   /** Catalog fields as returned (title, url, image, price, currency, ...), when any. */
   fields?: Record<string, unknown>;
+}
+
+/** A strategy `fallbacks` may name: none reads the person's own data. */
+export type RecommendFallback =
+  | "trending"
+  | "popular"
+  | "newest"
+  | "popular_in_segment"
+  | "back_in_stock"
+  | "price_dropped";
+
+/**
+ * The body of `recommendBatch` (RC-48): the person is stated once (this SDK adds the subject),
+ * `requests` holds one to ten rails. A rail is a recommend body without `purpose`, `seenIds`,
+ * `context` and `consent`, which the batch states once.
+ */
+export interface RecommendBatchRequest {
+  purpose?: string;
+  /** Item ids left out of every rail. */
+  seenIds?: string[];
+  context?: RecommendRequest["context"];
+  consent?: RecommendRequest["consent"];
+  /** `true`: the rails run in order and an item appears only in the first rail that picks it. */
+  dedupe?: boolean;
+  requests: Array<Omit<RecommendRequest, "purpose" | "seenIds" | "context" | "consent">>;
+}
+
+/** A rail that failed on its own (for example `unknown_slot`); the other rails answered. */
+export interface RecommendBatchError {
+  error: string;
+  message: string;
+  fields: Array<{ path: string; rule: string }>;
+  docs?: string;
+  retryable?: boolean;
+}
+
+/** The answer of `recommendBatch`: one entry per rail, in order. */
+export interface RecommendBatchResponse {
+  /** `true` when any rail read the person's own data. */
+  personalized: boolean;
+  results: Array<Recommendations | RecommendBatchError>;
 }
 
 /** A rule for one stated preference key (MK-42): off ignores it, lift multiplies a matching item's score by 1 + weight, filter drops an item that carries the field and does not match. */
@@ -710,6 +753,17 @@ export interface RecommendRequest {
   session?: RecommendSession;
   /** 1 to 100; up to 1000 in re-rank mode (`candidateIds` or `candidates`). */
   limit?: number;
+  /**
+   * The non-personal strategies tried, in order, when the requested one finds nothing (RC-51):
+   * `trending`, `popular`, `newest`, `popular_in_segment` (needs `segmentId`), `back_in_stock`,
+   * `price_dropped`; at most 5. Absent: the slot's `fallbacks`, else trending, popular, newest.
+   * `[]`: none; the answer is then empty and `fallback` says why.
+   */
+  fallbacks?: RecommendFallback[];
+  /** Fewer items than this (0 to `limit`) answers an empty list with `fallback: "below_min"` and `available`. */
+  minItems?: number;
+  /** `true` fills a list shorter than `limit` from `fallbacks`; each added item has `fallback: true`. The answer's `toppedUp` counts them. */
+  topUp?: boolean;
   purpose?: string;
   /**
    * Catalog fields to return per item (at most 32; an unknown name answers 400 naming `fields[n]`).
@@ -726,7 +780,11 @@ export interface Recommendations {
   /** The experiment arm that produced the list, when the slot runs an experiment. */
   variant?: string;
   /** Why the list is not personal: no_subject, no_consent, cold_start, unknown_item, engine_unavailable, empty_catalog, or why the answer is not the slot's own ranking, for example `empty_scope` (the owner holds no items). */
-  fallback?: "empty_scope" | (string & {});
+  fallback?: "empty_scope" | "below_min" | (string & {});
+  /** `topUp`: how many items were added from the fallbacks (each has `fallback: true`). */
+  toppedUp?: number;
+  /** `fallback: "below_min"`: how many items were found (the list is empty). */
+  available?: number;
   /** False when the list was built without the person's profile (no consent, or no signal). */
   personalized?: boolean;
   /** The request's scope, echoed. */
@@ -808,7 +866,7 @@ type RawItem = {
 };
 
 export function toRecItem(raw: RawItem & Record<string, unknown>): RecItem | null {
-  const { id, itemId, score, relevance, scores, reason, preferences, ...rest } = raw;
+  const { id, itemId, score, relevance, scores, reason, preferences, fallback, ...rest } = raw;
   const key = id ?? itemId;
   if (typeof key !== "string") return null;
   const out: RecItem = { id: key, score: score ?? 0 }; // protojson omits zero doubles
@@ -816,7 +874,30 @@ export function toRecItem(raw: RawItem & Record<string, unknown>): RecItem | nul
   if (scores) out.scores = scores;
   if (reason) out.reason = reason;
   if (preferences) out.preferences = preferences;
+  if (fallback === true) out.fallback = true;
   if (Object.keys(rest).length) out.fields = rest;
+  return out;
+}
+
+/** The recommend answer of one rail as `recommendations()` returns it. */
+function toRecommendations(
+  j: Omit<Recommendations, "items"> & { items?: (RawItem & Record<string, unknown>)[] },
+): Recommendations {
+  const items = (j.items ?? []).map(toRecItem).filter((i): i is RecItem => i !== null);
+  const out: Recommendations = { items };
+  if (j.recId) out.recId = j.recId;
+  if (j.strategy) out.strategy = j.strategy;
+  if (j.variant) out.variant = j.variant;
+  if (j.fallback) out.fallback = j.fallback;
+  if (typeof j.personalized === "boolean") out.personalized = j.personalized;
+  if (j.removed) out.removed = j.removed;
+  if (j.scope) out.scope = j.scope;
+  if (j.sessionApplied !== undefined) out.sessionApplied = j.sessionApplied;
+  if (j.persisted) out.persisted = j.persisted;
+  if (j.searchId) out.searchId = j.searchId;
+  if (typeof j.total === "number") out.total = j.total;
+  if (typeof j.toppedUp === "number") out.toppedUp = j.toppedUp;
+  if (typeof j.available === "number") out.available = j.available;
   return out;
 }
 
@@ -2009,20 +2090,52 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       this.#report("recommend", e);
       throw e;
     }
-    const items = (j.items ?? []).map(toRecItem).filter((i): i is RecItem => i !== null);
-    const out: Recommendations = { items };
-    if (j.recId) out.recId = j.recId;
-    if (j.strategy) out.strategy = j.strategy;
-    if (j.variant) out.variant = j.variant;
-    if (j.fallback) out.fallback = j.fallback;
-    if (typeof j.personalized === "boolean") out.personalized = j.personalized;
-    if (j.removed) out.removed = j.removed;
-    if (j.scope) out.scope = j.scope;
-    if (j.sessionApplied !== undefined) out.sessionApplied = j.sessionApplied;
-    if (j.persisted) out.persisted = j.persisted;
-    if (j.searchId) out.searchId = j.searchId;
-    if (typeof j.total === "number") out.total = j.total;
-    return out;
+    return toRecommendations(j);
+  }
+
+  /**
+   * Several rails in one call (RC-48, POST /v1/recommend/batch): one to ten `requests`, one lookup.
+   * `results` has one entry per rail, in order: the rail's answer, or `{ error, message, fields }`
+   * when that rail alone was refused, so one bad rail does not fail the screen. Without consent
+   * nothing is sent and every rail is empty; with consent but no personalization the subject is
+   * left out and the rails answer non-personally.
+   */
+  async recommendBatch(q: RecommendBatchRequest): Promise<RecommendBatchResponse> {
+    await this.#init;
+    const none = (fallback: string): RecommendBatchResponse => ({
+      personalized: false,
+      results: q.requests.map(() => ({ fallback, personalized: false, items: [] })),
+    });
+    if (this.#status !== "granted") return none("no_consent");
+    if (!this.feature("recommendations")) return none("feature_disabled");
+    const body: Record<string, unknown> = { ...q };
+    if (this.#personalization) body.subject = this.subjectId();
+    for (const k of Object.keys(body)) if (body[k] === undefined) delete body[k];
+    let j: { personalized?: boolean; results?: Record<string, unknown>[] };
+    try {
+      const res = await this.#fetch(
+        `${this.#base()}${ROUTES.recommendBatch}?k=${encodeURIComponent(this.#o.propertyKey)}`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-bivrotha-client": `react-native/${SDK_VERSION}`,
+          },
+          body: JSON.stringify(body),
+        },
+      );
+      if (!res.ok) return await failed(res, "recommend");
+      j = (await res.json()) as typeof j;
+    } catch (e) {
+      this.#report("recommend", e);
+      throw e;
+    }
+    return {
+      personalized: j.personalized === true,
+      results: (j.results ?? []).map((r) =>
+        "error" in r ? (r as unknown as RecommendBatchError) : toRecommendations(r as never),
+      ),
+    };
   }
 
   /**
