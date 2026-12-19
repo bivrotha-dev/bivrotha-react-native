@@ -8,6 +8,9 @@
   },
   "license": "Apache-2.0",
   "sideEffects": false,
+  "engines": {
+    "react-native": ">=0.70"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "react-native": "./dist/index.js",
