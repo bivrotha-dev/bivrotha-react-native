@@ -1,3 +1,5 @@
+import { APP_HEADER, appId as hostAppId } from "./app-id.js";
+import { APP_TOKEN_HEADER, type AppAttestor, AppTokens, isAppTokenRoute } from "./app-token.js";
 import { toWireBatch } from "./batch.js";
 import type {
   LookalikeResponse,
@@ -241,6 +243,20 @@ export interface Options {
    * sent as X-Bivrotha-Visitor on profile, preference and feature reads. See setVisitorToken().
    */
   visitorToken?: string;
+  /**
+   * The app's bundle id (iOS) or package name (Android), sent as X-Bivrotha-App on every request:
+   * the edge refuses a public-key call with no Origin unless the app is registered on the property
+   * (PUT /properties/{id}/app-clients). Default: read from expo-application or react-native-device-info.
+   */
+  appId?: string;
+  /**
+   * App attestation, for a property in write mode `attested`: asks the platform to vouch for this
+   * install (iOS App Attest, Android Play Integrity) over the edge's challenge. The SDK exchanges
+   * the proof for an app token (POST /v1/app-tokens), caches it, sends it as X-Bivrotha-App-Token
+   * and gets a new one when the edge answers 401 `app_token_required` or 403 `app_token_invalid`.
+   * An iOS attestor must generate a new key for each call: a key is attested once.
+   */
+  attest?: AppAttestor;
   /**
    * Test mode: every edge call carries `X-Bivrotha-Test: 1`. The edge validates and answers as
    * usual but keeps the events out of profiles, audiences, destinations, billing and the network;
@@ -954,6 +970,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   #fid: string | undefined;
   #accountId: string | undefined;
   #visitorToken: string | undefined;
+  #appId: string | undefined;
+  #appTokens: AppTokens | undefined;
   #screen: string | undefined;
   #flushing: Promise<void> | undefined;
   #chain: Promise<unknown> = Promise.resolve();
@@ -1003,6 +1021,16 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     this.#retry = { maxRetries: 10, baseDelayMs: 1000, maxDelayMs: 60_000, ...o.retry };
     this.#proxy = o.proxy === undefined ? undefined : proxyEndpoint(o.proxy);
     this.#maxAgeMs = o.maxEventAgeMs ?? DEFAULT_MAX_AGE_MS;
+    this.#appId = o.appId || hostAppId();
+    if (o.attest)
+      this.#appTokens = new AppTokens({
+        base: () => this.#base(),
+        key: o.propertyKey,
+        send: (url, init) => this.#send(url, init),
+        attestor: o.attest,
+        now: () => o.now?.() ?? Date.now(),
+        report: (e) => this.#report("attest", e),
+      });
     this.#personalization = o.personalization === true;
     this.#seedFlags(o.bootstrap?.flags);
     this.#queue = new Queue(
@@ -1056,7 +1084,10 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   #base(): string {
     if (this.#proxy !== undefined) return this.#proxy;
     const region = this.#o.region ? REGIONS[this.#o.region] : undefined;
-    return (this.#cfg.endpoint ?? this.#o.endpoint ?? region ?? DEFAULT_ENDPOINT).replace(/\/$/, "");
+    return (this.#cfg.endpoint ?? this.#o.endpoint ?? region ?? DEFAULT_ENDPOINT).replace(
+      /\/$/,
+      "",
+    );
   }
 
   #batchSize(): number {
@@ -2047,6 +2078,42 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    * replaced once through onVisitorTokenExpired and the call retried.
    */
   async #fetch(url: string, init: RequestInit = {}, attempt = 0): Promise<Response> {
+    const tokens = this.#appTokens;
+    if (!tokens || isAppTokenRoute(url)) return this.#fetchVisitor(url, init, attempt);
+    const sent = await this.#withAppToken(init, await tokens.token());
+    const res = await this.#fetchVisitor(url, sent, attempt);
+    if (!(await this.#appTokenRefused(res))) return res;
+    tokens.drop(); // refused: expired, or issued for another app; ask for a new one, once
+    const fresh = await tokens.token();
+    return fresh ? this.#fetchVisitor(url, await this.#withAppToken(init, fresh), attempt) : res;
+  }
+
+  #withAppToken(init: RequestInit, token: string | undefined): RequestInit {
+    if (!token) return init;
+    return {
+      ...init,
+      headers: {
+        ...(init.headers as Record<string, string> | undefined),
+        [APP_TOKEN_HEADER]: token,
+      },
+    };
+  }
+
+  /** True when the edge refused the call for its app token (401 app_token_required, 403 app_token_invalid). */
+  async #appTokenRefused(res: Response): Promise<boolean> {
+    if (res.status !== 401 && res.status !== 403) return false;
+    const code = await res
+      .clone()
+      .json()
+      .then(
+        (b: { error?: string }) => b.error,
+        () => undefined,
+      );
+    return code === "app_token_required" || code === "app_token_invalid";
+  }
+
+  /** A request with the visitor token handling: one that the edge calls expired is replaced once. */
+  async #fetchVisitor(url: string, init: RequestInit = {}, attempt = 0): Promise<Response> {
     const res = await this.#send(url, init, attempt);
     const headers = init.headers as Record<string, string> | undefined;
     const old = headers?.["X-Bivrotha-Visitor"];
@@ -2086,6 +2153,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     const headers: Record<string, string> = {
       ...(init.headers as Record<string, string> | undefined),
       "X-Request-Id": id,
+      ...(this.#appId ? { [APP_HEADER]: this.#appId } : {}),
       ...(this.#o.test ? { "x-bivrotha-test": "1" } : {}),
     };
     const method = init.method ?? "GET";
@@ -2273,6 +2341,7 @@ function networkTypeOf(t: string | null | undefined): NetworkType | undefined {
   }
 }
 
+export type { AppAttestation, AppAttestor } from "./app-token.js";
 export type { UseRecommendations } from "./hooks.js";
 export { RecommendationFeed, useRecommendations } from "./hooks.js";
 export type { AppStateLike, ClientLike, LinkingLike, NetInfoLike } from "./lifecycle.js";
