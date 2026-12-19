@@ -6,6 +6,7 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- `@bivrotha/react-native/aspects/<domain>`: the same per-domain aspect types as `@bivrotha/sdk/aspects/<domain>` (type-only; this package keeps its own copy), and `aspects/index` with `AspectValues`.
 - `routeTemplate(segments)` and `segmentScreenTracker(client)`: Expo Router screens by route template.
   A resolved-looking screen name is marked `screen_unresolved` and warned about in `__DEV__`.
 - Remote `features` switches (`lifecycle`, `deepLinks`, `screens`, `pushToken`, `flags`,
