@@ -54,11 +54,19 @@ export type FlagValue<K extends FlagKey> = ValueOf<RegisteredFlags[K]>;
 export type EventMap = Record<string, Attrs>;
 /** Loose map used when no event map is given: any name, any attributes. */
 export type AnyEvents = Record<string, Attrs>;
+/** Per-call options of `track`. */
+export interface TrackOptions {
+  /**
+   * The group (store, team, account) this event is about, 1-256 characters; overrides the
+   * `groupId` option. It is a label: it does not add the person to the group.
+   */
+  groupId?: string;
+}
 /** Arguments of `track` checked against the event map; attributes are optional when all fields are. */
 export type TrackArgs<E extends EventMap> = {
   [K in keyof E & string]: Partial<E[K]> extends E[K]
-    ? [name: K, attrs?: E[K]]
-    : [name: K, attrs: E[K]];
+    ? [name: K, attrs?: E[K], opts?: TrackOptions]
+    : [name: K, attrs: E[K], opts?: TrackOptions];
 }[keyof E & string];
 
 export type LogLevel = "silent" | "error" | "warn" | "info" | "debug";
@@ -94,6 +102,8 @@ export interface SdkError {
 
 export interface Options {
   propertyKey: string;
+  /** The group every event is about unless `track` names another. Sent as the event's `groupId`. */
+  groupId?: string;
   /**
    * Visitor token (PRO-6) your server minted for this app's anonymous id (POST /v1/visitor-tokens);
    * sent as X-Bivrotha-Visitor on profile, preference and feature reads. See setVisitorToken().
@@ -161,6 +171,8 @@ export interface WireEvent {
   subject: { propertyIdScoped: string; accountId?: string };
   purposes: string[];
   context: { locale?: string; timezone?: string };
+  /** The group the event is about (`track` option or the `groupId` option). */
+  groupId?: string;
   attributes: Attrs;
   provenance: { sdk: string; sdkVersion: string };
 }
@@ -679,14 +691,14 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    * checked at compile time. A partial batch is sent `flushIntervalMs` after its first event.
    */
   async track(...args: TrackArgs<E>): Promise<void> {
-    const [name, attrs] = args as unknown as [string, Attrs?];
-    await this.#track(name, attrs ?? {});
+    const [name, attrs, opts] = args as unknown as [string, Attrs?, TrackOptions?];
+    await this.#track(name, attrs ?? {}, opts?.groupId);
   }
 
-  async #track(name: string, attrs: Attrs = {}): Promise<void> {
+  async #track(name: string, attrs: Attrs = {}, group?: string): Promise<void> {
     if (this.#status === "denied" || this.#destroyed) return;
     if (this.#cfg.enabled === false) return; // remote kill switch: not even held
-    const made = this.#make(name, attrs);
+    const made = this.#make(name, attrs, group);
     if (!this.#fits(made)) return;
     const max = this.#o.maxQueue ?? 500;
     if (this.#status === "unknown") {
@@ -1319,7 +1331,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     return this.#session.id;
   }
 
-  #make(eventName: string, attributes: Attrs): WireEvent {
+  #make(eventName: string, attributes: Attrs, group?: string): WireEvent {
     const now = this.#o.now?.() ?? Date.now();
     // context is a closed proto message on the edge: unknown keys reject the whole event
     const context: WireEvent["context"] = {};
@@ -1344,6 +1356,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       // the edge rejects events without a purpose; events only leave after analytics consent
       purposes: ["PURPOSE_ANALYTICS"],
       context,
+      ...((group ?? this.#o.groupId) ? { groupId: group ?? this.#o.groupId } : {}),
       attributes: { ...attributes, ...extra },
       provenance: { sdk: "bivrotha-react-native", sdkVersion: SDK_VERSION },
     };

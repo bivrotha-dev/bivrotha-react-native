@@ -1219,3 +1219,20 @@ it("toRecItem keeps relevance and the blend scores as typed fields, not catalog 
     fields: { title: "Boots" },
   });
 });
+
+it("an event names its group: the track option wins over the groupId option", async () => {
+  const { got, f } = edge();
+  const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: f, groupId: "store-a" });
+  await c.setConsent("granted");
+  await c.track("item_viewed");
+  await c.track("item_viewed", {}, { groupId: "store-b" });
+  await c.flush();
+  const sent = got.flatMap((g) => g.body.events).filter((e) => !e.eventName.startsWith("$"));
+  expect(sent.map((e) => e.groupId)).toEqual(["store-a", "store-b"]);
+  const none = edge();
+  const d = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: none.f });
+  await d.setConsent("granted");
+  await d.track("item_viewed");
+  await d.flush();
+  expect(none.got[0]?.body.events[0]).not.toHaveProperty("groupId");
+});
