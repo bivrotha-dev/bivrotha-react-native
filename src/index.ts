@@ -55,8 +55,22 @@ export type FlagValue<K extends FlagKey> = ValueOf<RegisteredFlags[K]>;
 export type EventMap = Record<string, Attrs>;
 /** Loose map used when no event map is given: any name, any attributes. */
 export type AnyEvents = Record<string, Attrs>;
+/** Who caused an event. An event with no actor is by a person. */
+export type ActorKind = "person" | "staff" | "system" | "automation" | "agent";
+export interface Actor {
+  kind: ActorKind;
+  /** The actor's own id (a staff member, an agent); at most 128 bytes. */
+  id?: string;
+  /** The account or profile the actor acted for. */
+  onBehalfOf?: string;
+}
+/** Per-call options of `track`, `identify` and `group`. */
+export interface SendOptions {
+  /** Who caused this event, in place of the client's `actor` option. */
+  actor?: Actor;
+}
 /** Per-call options of `track`. */
-export interface TrackOptions {
+export interface TrackOptions extends SendOptions {
   /**
    * The group (store, team, account) this event is about, 1-256 characters; overrides the
    * `groupId` option. It is a label: it does not add the person to the group.
@@ -127,6 +141,11 @@ export interface Options {
   propertyKey: string;
   /** The group every event is about unless `track` names another. Sent as the event's `groupId`. */
   groupId?: string;
+  /**
+   * Who causes the events of this client, for an app that runs on behalf of staff, a system or an
+   * agent; leave it unset for events by the people using the app. A call's `options.actor` wins.
+   */
+  actor?: Actor;
   /**
    * Visitor token (PRO-6) your server minted for this app's anonymous id (POST /v1/visitor-tokens);
    * sent as X-Bivrotha-Visitor on profile, preference and feature reads. See setVisitorToken().
@@ -244,6 +263,7 @@ export interface WireEvent {
   provenance: { sdk: string; sdkVersion: string };
   /** W3C trace context of the request the event happened in; kept beside the receipt, not in the event. */
   traceparent?: string;
+  actor?: Actor;
 }
 
 export type FlagValueType = "string" | "boolean" | "number" | "json";
@@ -772,13 +792,13 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    */
   async track(...args: TrackArgs<E>): Promise<void> {
     const [name, attrs, opts] = args as unknown as [string, Attrs?, TrackOptions?];
-    await this.#track(name, attrs ?? {}, opts?.groupId);
+    await this.#track(name, attrs ?? {}, opts);
   }
 
-  async #track(name: string, attrs: Attrs = {}, group?: string): Promise<void> {
+  async #track(name: string, attrs: Attrs = {}, to?: TrackOptions): Promise<void> {
     if (this.#status === "denied" || this.#destroyed) return;
     if (this.#cfg.enabled === false) return; // remote kill switch: not even held
-    const made = this.#make(name, attrs, group);
+    const made = this.#make(name, attrs, to);
     if (!this.#fits(made)) return;
     const max = this.#o.maxQueue ?? 500;
     if (this.#status === "unknown") {
@@ -845,10 +865,10 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     );
   }
 
-  async identify(accountId: string): Promise<void> {
+  async identify(accountId: string, options?: SendOptions): Promise<void> {
     if (accountId !== this.#accountId) await this.#deviceAccount(accountId);
     this.#accountId = accountId;
-    await this.#track("identify");
+    await this.#track("identify", {}, options);
   }
 
   /** Accounts linked to this device; past the cap the device gets a fresh anonymous id (ID-4). */
@@ -880,9 +900,9 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   }
 
   /** Associates the user with a group (company, store, team); later events carry `$group_id`. */
-  async group(id: string, traits: Attrs = {}): Promise<void> {
+  async group(id: string, traits: Attrs = {}, options?: SendOptions): Promise<void> {
     this.#groupId = id;
-    await this.#track("group", { ...traits, groupId: id });
+    await this.#track("group", { ...traits, groupId: id }, options);
   }
 
   /**
@@ -1458,7 +1478,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     if (Object.keys(c).length) this.#campaign = c;
   }
 
-  #make(eventName: string, attributes: Attrs, group?: string): WireEvent {
+  #make(eventName: string, attributes: Attrs, to?: TrackOptions): WireEvent {
     const now = this.#o.now?.() ?? Date.now();
     // context is a closed proto message on the edge: unknown keys reject the whole event
     const context: WireEvent["context"] = {};
@@ -1491,10 +1511,14 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       // the edge rejects events without a purpose; events only leave after analytics consent
       purposes: ["PURPOSE_ANALYTICS"],
       context,
-      ...((group ?? this.#o.groupId) ? { groupId: group ?? this.#o.groupId } : {}),
+      ...((to?.groupId ?? this.#o.groupId) ? { groupId: to?.groupId ?? this.#o.groupId } : {}),
       attributes: { ...attributes, ...extra },
       provenance: { sdk: "bivrotha-react-native", sdkVersion: SDK_VERSION },
       ...(traceparent ? { traceparent } : {}),
+      // the revoke notice carries no actor
+      ...(eventName !== "consent.revoke" && (to?.actor ?? this.#o.actor)
+        ? { actor: to?.actor ?? this.#o.actor }
+        : {}),
     };
   }
 }
