@@ -17,6 +17,21 @@ export type ConsentStatus = "granted" | "denied" | "unknown";
 export type Attrs = Record<string, unknown>;
 
 /**
+ * An entry of `not_interested` or `category` that looks like a node but is neither a network node
+ * (dotted) nor `private/<kind>/<value>`. The write still succeeds; `suggestion` is the dotted form
+ * when swapping `/` for `.` names a listed node.
+ */
+export type PreferenceWarning = {
+  code: "unknown_interest_node";
+  key: string;
+  value: string;
+  message?: string;
+  suggestion?: string;
+};
+/** The answer to a preference write: the stored preferences and any warnings. */
+export type PreferenceWrite = Record<string, unknown> & { warnings?: PreferenceWarning[] };
+
+/**
  * The one place an app declares its tracking plan and flags. Empty here; a generated file merges
  * into it (`bivrotha generate --live --format ts-augment --register=@bivrotha/react-native`,
  * `bivrotha generate flags --register=@bivrotha/react-native`), after which `track`, `variant` and `value`
@@ -1209,7 +1224,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    */
   readonly preferences = {
     get: () => this.#prefs("GET"),
-    set: (values: Record<string, unknown>) => this.#prefs("PUT", { values }),
+    set: (values: Record<string, unknown>) =>
+      this.#prefs("PUT", { values }) as Promise<PreferenceWrite | null>,
     clear: () => this.#prefs("DELETE"),
   };
 
