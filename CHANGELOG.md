@@ -5,6 +5,7 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 ## [Unreleased]
 
 ### Added
+
 - Version guidance: after the remote config loads the SDK compares its version with `sdkVersions["bivrotha-react-native"]` and logs one `sdk_below_min_supported` warning or one `sdk_update_recommended` line per process; sending is never stopped. `bv.sdkStatus()` returns `{ name, version, status, minSupported, recommended }`. `RemoteConfig.sdkVersions`; types `SdkStatus` and `SdkVersionGuidance`.
 - `flags-level3`: `evaluateLevel3` (group buckets, `semver_gte`, `semver_lt`, `semver_eq`, `before`, `after` and `min_sdk` on top of the flag evaluator), `groupOf`, `parseSemver`, `FLAGS_SDK_LEVEL` and `FlagsAge` (the `flagsMaxAgeMs` clock: default 30000, at least 5000, 0 = never).
 - `421 wrong_region` stops the client (CS-56): the queue is purged, `track`, `identify` and `flush` do nothing, `status()` answers `"wrong_region"`, `wrongRegion()` answers `{ region, edgeRegion, endpoint }` and `onError` is called once with `kind: "wrong_region"`, `region` and `endpoint`; the halt lasts until the app restarts. The SDK never follows `endpoint`; set `region`. New types `ClientStatus` and `WrongRegion`; `SdkError` has `region` and `endpoint`.
@@ -34,6 +35,7 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 - Source maps (with sources) for both builds.
 
 ### Changed
+
 - A secret key (`bvk_`) or management token (`bvpat_`) passed as the property key is refused with the error code `secret_key_in_client`; a key that does not start with `bvp_` logs one warning, `propertyKey should start with bvp_`. The key is never printed. Docs and examples spell the keys `bvp_...` (public), `bvk_...` (secret) and `bvpat_...` (management).
 - Feature-key examples use `features(["affinity:*", "intent"])` and a result like `{ "affinity:commerce.fashion": 0.7, intent: 2 }` instead of `interest.*`, which the edge never served. Glob rule: `*` matches any run of characters, including `/`, `.` and `:`.
 
