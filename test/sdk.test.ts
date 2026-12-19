@@ -9,6 +9,7 @@ import {
   evaluateWith,
   type Flag,
   type Storage,
+  toRecItem,
 } from "../src/index";
 
 const mem = (m = new Map<string, string>()): Storage & { m: Map<string, string> } => ({
@@ -312,3 +313,22 @@ it.each((whole as unknown as { recommend: { cases: LookalikeCase[] } }).recommen
     expect(seen).toEqual([c.request]);
   },
 );
+
+it("toRecItem keeps relevance and the blend scores as typed fields, not catalog fields", () => {
+  const item = toRecItem({
+    id: "a",
+    score: 0.7,
+    relevance: 0.4,
+    scores: { caller: 1, personal: 0 },
+    reason: { code: "candidate", text: "Selected for you" },
+    title: "Boots",
+  });
+  expect(item).toEqual({
+    id: "a",
+    score: 0.7,
+    relevance: 0.4,
+    scores: { caller: 1, personal: 0 },
+    reason: { code: "candidate", text: "Selected for you" },
+    fields: { title: "Boots" },
+  });
+});
