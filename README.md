@@ -16,7 +16,7 @@ Expo: add the config plugin to `app.json`. It merges the App Store privacy manif
 data this SDK sends and exposes your key as `Constants.expoConfig.extra.bivrotha`.
 
 ```json
-{ "expo": { "plugins": [["@bivrotha/react-native", { "propertyKey": "pk_live_..." }]] } }
+{ "expo": { "plugins": [["@bivrotha/react-native", { "propertyKey": "bvp_..." }]] } }
 ```
 
 ## Quick start
@@ -27,7 +27,7 @@ import { AppState, Linking } from "react-native";
 import { Bivrotha, attachLifecycle, screenTracker, setPushToken } from "@bivrotha/react-native";
 
 export const bvr = new Bivrotha({
-  propertyKey: "pk_live_...",
+  propertyKey: "bvp_...",
   storage: AsyncStorage,
   locale: "en-GB",
 });
@@ -60,7 +60,7 @@ const nav = useNavigationContainerRef();
 
 ```ts
 const variant = await bvr.variant("checkout_v2", { fallback: "control" }); // local evaluation, one $exposure event
-const interests = await bvr.features(["interest.*"]); // { "interest.shoes": 0.7, ... }
+const interests = await bvr.features(["affinity:*", "intent"]); // { "affinity:commerce.fashion": 0.7, intent: 2 }
 const ranked = await bvr.recommend({ candidateIds: ["l_1", "l_2", "l_3"], limit: 2 });
 // The one recommend body (docs/recommendations.md). Non-personal until personalization is on.
 const recs = await bvr.recommendations({ slot: "home" });
@@ -151,7 +151,7 @@ type Events = {
   listing_viewed: { listingId: string };
   app_ping: { n?: number };
 };
-const bvr = new Bivrotha<Events>({ propertyKey: "pk_live_...", storage: AsyncStorage });
+const bvr = new Bivrotha<Events>({ propertyKey: "bvp_...", storage: AsyncStorage });
 
 await bvr.track("listing_viewed", { listingId: "l_1" });
 await bvr.track("app_ping"); // attributes are optional when every field is

@@ -1028,7 +1028,7 @@ describe("queue storage", () => {
     });
     await c.setConsent("granted");
     await c.setPersonalization(true);
-    await expect(c.features(["interest.*"])).rejects.toBeDefined();
+    await expect(c.features(["affinity:*"])).rejects.toBeDefined();
     await expect(c.recommendations()).rejects.toBeDefined();
     await expect(c.recommend({ candidateIds: ["a"] })).rejects.toBeDefined();
     expect(errors.map((x) => x.kind)).toEqual(["features", "recommend", "recommend"]);

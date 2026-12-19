@@ -129,7 +129,11 @@ describe("personalization surface", () => {
   it("features filter by glob and default missing values to 0", async () => {
     const e = edge({
       "/features": {
-        features: [{ key: "interest.shoes", value: 0.7 }, { key: "interest.bags" }, { key: "ltv" }],
+        features: [
+          { key: "affinity:commerce.footwear", value: 0.7 },
+          { key: "affinity:commerce.bags" },
+          { key: "ltv" },
+        ],
       },
     });
     const c = new Bivrotha({
@@ -141,9 +145,12 @@ describe("personalization surface", () => {
     await c.setConsent("granted");
     await c.setPersonalization(true);
     await c.identify("acct-1");
-    expect(await c.features(["interest.*"])).toEqual({ "interest.shoes": 0.7, "interest.bags": 0 });
+    expect(await c.features(["affinity:*"])).toEqual({
+      "affinity:commerce.footwear": 0.7,
+      "affinity:commerce.bags": 0,
+    });
     expect(e.calls.at(-1)?.url).toBe(
-      "https://e/v1/profiles/acct-1/features?k=pk&purpose=personalization&keys=interest.*",
+      "https://e/v1/profiles/acct-1/features?k=pk&purpose=personalization&keys=affinity%3A*",
     );
   });
 
