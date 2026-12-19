@@ -28,6 +28,7 @@ const noSession = ({ $session_id: _session, ...rest }: Record<string, unknown>) 
 function edge(routes: Record<string, unknown>) {
   const calls: Call[] = [];
   const f: typeof fetch = async (u, init) => {
+    if (String(u).includes("/v1/consent/self")) return new Response("{}", { status: 202 });
     const url = String(u);
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ url, method: init?.method ?? "GET", body });

@@ -21,6 +21,7 @@ describe("setPushToken marks the install reachable by push (AJ-9, conformance pu
     it(c.name, async () => {
       const sent: WireEvent[] = [];
       const f: typeof fetch = async (_u, init) => {
+        if (String(_u).includes("/v1/consent/self")) return new Response("{}", { status: 202 });
         sent.push(...JSON.parse(String(init?.body)).events);
         return new Response("{}", { status: 202 });
       };

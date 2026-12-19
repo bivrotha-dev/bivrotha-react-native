@@ -39,6 +39,7 @@ for (const c of cases) {
   it(`requestId: ${c.name}`, async () => {
     const seen: { url: string; headers: Record<string, string> }[] = [];
     const f: typeof fetch = async (u, init) => {
+      if (String(u).includes("/v1/consent/self")) return new Response("{}", { status: 202 });
       seen.push({ url: String(u), headers: (init?.headers ?? {}) as Record<string, string> });
       return new Response(JSON.stringify(c.answer.body), {
         status: c.answer.status,

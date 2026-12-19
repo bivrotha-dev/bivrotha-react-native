@@ -26,6 +26,7 @@ type Batch = { events: WireEvent[]; sentAt?: string };
 function edge(cfg: RemoteConfig = {}) {
   const batches: Batch[] = [];
   const f: typeof fetch = async (u, init) => {
+    if (String(u).includes("/v1/consent/self")) return new Response("{}", { status: 202 });
     if (String(u).includes("/v1/sdk-config")) return new Response(JSON.stringify(cfg));
     batches.push(JSON.parse(String(init?.body)));
     return new Response("{}", { status: 202 });

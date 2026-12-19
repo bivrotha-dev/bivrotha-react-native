@@ -59,12 +59,17 @@ const isConfig = (u: unknown) => String(u).includes("/v1/sdk-config");
 /** A recording edge: batches answer `status`; the remote config is `cfg` and is not recorded. */
 function edge(status = 200, cfg: RemoteConfig = {}) {
   const got: { url: string; body: { events: WireEvent[] } }[] = [];
+  const self: { method?: string; body: unknown }[] = []; // PUT and DELETE /v1/consent/self
   const f: typeof fetch = async (u, init) => {
+    if (String(u).includes("/v1/consent/self")) {
+      self.push({ method: init?.method, body: JSON.parse(String(init?.body)) });
+      return new Response("{}", { status: 202 });
+    }
     if (isConfig(u)) return new Response(JSON.stringify(cfg));
     got.push({ url: String(u), body: JSON.parse(String(init?.body)) });
     return new Response("{}", { status });
   };
-  return { got, f };
+  return { got, self, f };
 }
 
 afterEach(() => {
@@ -153,7 +158,9 @@ it("revoke purges storage and notifies", async () => {
   await c2.track("b");
   await c2.setConsent("denied");
   expect([...s.m.keys()]).toEqual([]); // queue index, chunks, config cache, ids: all gone
-  expect(e.got.at(-1)?.body.events[0]?.eventName).toBe("consent.revoke");
+  // the withdrawal is DELETE /v1/consent/self (CS-27), not a consent.revoke event
+  expect(e.self.at(-1)).toMatchObject({ method: "DELETE" });
+  expect(e.got.flatMap((x) => x.body.events).map((x) => x.eventName)).not.toContain("consent.revoke");
 });
 
 it("identify scopes later events to the account", async () => {
@@ -246,6 +253,7 @@ it.each(runnable)("conformance: $name", async ({ steps, expect: want }) => {
   const errors: string[] = [];
   let net = "ok";
   const f: typeof fetch = async (u, init) => {
+    if (String(u).includes("/v1/consent/self")) return new Response("{}", { status: 202 });
     if (net === "offline") throw new Error("offline");
     if (isConfig(u)) return new Response("{}");
     if (net === "503") return new Response("", { status: 503 });
@@ -369,6 +377,7 @@ it("serves a necessary flag without consent and keeps a first_seen_id variant ac
   ];
   const batches: WireEvent[] = [];
   const f: typeof fetch = async (u, init) => {
+    if (String(u).includes("/v1/consent/self")) return new Response("{}", { status: 202 });
     if (String(u).includes("/v1/flags")) return new Response(JSON.stringify({ flags }));
     if (isConfig(u)) return new Response("{}");
     batches.push(...(JSON.parse(String(init?.body)) as { events: WireEvent[] }).events);
@@ -394,7 +403,10 @@ it("serves a necessary flag without consent and keeps a first_seen_id variant ac
   expect(await c.variant("fsi")).toBe(before);
   expect(s.m.get("bvr_fid")).toBe(c.anonymousId);
   await c.reset();
-  expect(s.m.get("bvr_fid")).toBe(c.anonymousId); // the new person's first id
+  // CS-14: the next person starts with nothing: unknown, no stored ids, nothing sent
+  expect(c.consent).toBe("unknown");
+  expect(s.m.get("bvr_fid")).toBeUndefined();
+  expect(s.m.get("bvr_aid")).toBeUndefined();
 });
 
 it("alias, group ($group_id), kill switch, account cap, profile and preferences", async () => {
@@ -515,6 +527,7 @@ it.each((whole as unknown as { recommend: { cases: LookalikeCase[] } }).recommen
   async (c) => {
     const seen: unknown[] = [];
     const f: typeof fetch = async (u, init) => {
+      if (String(u).includes("/v1/consent/self")) return new Response("{}", { status: 202 });
       seen.push({
         method: init?.method,
         path: new URL(String(u)).pathname,
@@ -788,6 +801,7 @@ describe("scheduled flush and retry", () => {
       propertyKey: "pk",
       storage: mem(),
       fetch: async (u, init) => {
+        if (String(u).includes("/v1/consent/self")) return new Response("{}", { status: 202 });
         calls.push(new URL(String(u)).pathname);
         if (isConfig(u)) return new Response("{}");
         const body = JSON.parse(String(init?.body)) as { events: WireEvent[] };
@@ -825,6 +839,7 @@ describe("scheduled flush and retry", () => {
     await c.reset();
     expect(vi.getTimerCount()).toBe(0);
     expect(queued(s.m)).toEqual([]);
+    await c.setConsent("granted"); // reset left consent unknown: the next person decides
     await c.track("b");
     c.destroy();
     expect(vi.getTimerCount()).toBe(0);
@@ -855,6 +870,7 @@ describe("remote rules and options", () => {
     const sent: WireEvent[] = [];
     let batches = 0;
     const f: typeof fetch = async (u, init) => {
+      if (String(u).includes("/v1/consent/self")) return new Response("{}", { status: 202 });
       if (isConfig(u)) return new Response(JSON.stringify(cfg));
       batches++;
       sent.push(...(JSON.parse(String(init?.body)) as { events: WireEvent[] }).events);
@@ -1038,7 +1054,7 @@ describe("remote rules and options", () => {
     await c.setConsent("denied");
     const events = e.got.flatMap((x) => x.body.events);
     const [a, b, d, revoke] = events.map((x) => x.attributes.$session_id);
-    expect(events.map((x) => x.eventName)).toEqual(["a", "b", "c", "consent.revoke"]);
+    expect(events.map((x) => x.eventName)).toEqual(["a", "b", "c"]);
     expect(a).toMatch(/^[0-9a-f-]{36}$/);
     expect(b).toBe(a);
     expect(d).not.toBe(a);
@@ -1285,6 +1301,7 @@ describe("queue storage", () => {
       storage: s,
       remoteConfig: false,
       fetch: async (_u, init) => {
+        if (String(_u).includes("/v1/consent/self")) return new Response("{}", { status: 202 });
         const body = JSON.parse(String(init?.body)) as { events: WireEvent[] };
         sent.push(body.events.map((e) => e.eventName));
         if (sent.length === 1)
