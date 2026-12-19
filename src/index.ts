@@ -1530,13 +1530,22 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    * identifiers. Null without personalization consent.
    */
   async profile(
-    o: { include?: string[]; keys?: string[]; explain?: boolean } = {},
+    o: {
+      include?: string[];
+      keys?: string[];
+      explain?: boolean;
+      /** "merged" (default), or "property": only what this property's own events built. */
+      scope?: "merged" | "property";
+    } = {},
   ): Promise<Record<string, unknown> | null> {
     if (!this.#canPersonalize()) return null;
+    if (o.scope !== undefined && o.scope !== "merged" && o.scope !== "property")
+      throw new RangeError('profile: scope is "merged" or "property"');
     const q = [`k=${encodeURIComponent(this.#o.propertyKey)}`, "purpose=personalization"];
     if (o.include?.length) q.push(`include=${encodeURIComponent(o.include.join(","))}`);
     if (o.keys?.length) q.push(`keys=${encodeURIComponent(o.keys.join(","))}`);
     if (o.explain) q.push("explain=1");
+    if (o.scope) q.push(`scope=${o.scope}`);
     return (await this.#get(
       `/v1/profiles/${encodeURIComponent(this.subjectId())}?${q.join("&")}`,
     )) as Record<string, unknown>;
