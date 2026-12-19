@@ -394,12 +394,46 @@ export interface RecItem {
   /** Re-rank with `personalWeight` or `candidates[].score`: the two sides of the blend, each 0..1. */
   scores?: { caller: number; personal: number };
   /** "Because you viewed X": `code` (trending, similar, ...), `text`, anchor `itemId`. */
-  reason?: { code?: string; text?: string; itemId?: string };
+  reason?: { code?: string; text?: string; itemId?: string; matched?: string[] };
+  /** The stated preference keys that lifted this item (a preference rule matched). */
+  preferences?: string[];
   /** Provenance of the reason: first_party, profile_interests or catalog. */
   source?: "first_party" | "profile_interests" | "catalog";
   asOf?: string;
   /** Catalog fields as returned (title, url, image, price, currency, ...), when any. */
   fields?: Record<string, unknown>;
+}
+
+/** A rule for one stated preference key (MK-42): off ignores it, lift multiplies a matching item's score by 1 + weight, filter drops an item that carries the field and does not match. */
+export interface RecommendPreferenceRule {
+  mode: "off" | "lift" | "filter";
+  /** Lift only, 0 to 5, default 0.5 (x1.5). */
+  weight?: number;
+}
+
+/** The intent of one conversation (MK-94), for one call: it overrides the stored preferences, applies without consent and is stored only when `persist` is true. */
+export interface RecommendSession {
+  /** Replaces the stored brand preference for this call. At most 20. */
+  brands?: string[];
+  /** Taxonomy nodes or categories asked for. At most 20. */
+  categories?: string[];
+  /** Replaces the stored size preference for this call. At most 20. */
+  sizes?: string[];
+  /** A hard filter: nothing outside the range is returned. */
+  priceMin?: number;
+  priceMax?: number;
+  /** ISO 4217; required with a price when the catalog holds more than one currency. */
+  currency?: string;
+  /** Left out of the answer; at most 100 each. */
+  avoid?: { brands?: string[]; categories?: string[]; ids?: string[] };
+  /** Items the conversation is about: similar, viewed_together and bought_together rank around them. */
+  anchors?: string[];
+  /** Also record what the session named as inferred preferences. Server credentials only, so the device SDK never sets it. */
+  persist?: boolean;
+  /** Who the preferences are recorded as, for example `agent:shop`. */
+  actor?: string;
+  /** Confidence recorded with persisted preferences, default 0.6. */
+  confidence?: number;
 }
 
 /** The one recommend body (docs/recommendations.md). Every field is optional. */
@@ -442,6 +476,12 @@ export interface RecommendRequest {
    * vectors. A slot's weights apply unless you set them here.
    */
   weights?: { vector?: number };
+  /** Stay inside one catalog owner (a store): candidates and popularity come from that owner only. */
+  scope?: { owner: string };
+  /** Rules per stated preference key, on top of the slot's; a key here overrides the slot's. */
+  preferences?: Record<string, RecommendPreferenceRule>;
+  /** The intent of this conversation, for this call only. */
+  session?: RecommendSession;
   /** 1 to 100; up to 1000 in re-rank mode (`candidateIds` or `candidates`). */
   limit?: number;
   purpose?: string;
@@ -454,10 +494,16 @@ export interface Recommendations {
   strategy?: string;
   /** The experiment arm that produced the list, when the slot runs an experiment. */
   variant?: string;
-  /** Why the list is not personal: no_subject, no_consent, cold_start, unknown_item, engine_unavailable or empty_catalog. */
-  fallback?: string;
+  /** Why the list is not personal: no_subject, no_consent, cold_start, unknown_item, engine_unavailable, empty_catalog, or why the answer is not the slot's own ranking, for example `empty_scope` (the owner holds no items). */
+  fallback?: "empty_scope" | (string & {});
   /** False when the list was built without the person's profile (no consent, or no signal). */
   personalized?: boolean;
+  /** The request's scope, echoed. */
+  scope?: { owner: string };
+  /** True when the request's `session` shaped the answer, with or without consent. */
+  sessionApplied?: boolean;
+  /** `session.persist`: the preference keys written, or why none were. */
+  persisted?: { keys?: string[]; error?: string };
   items: RecItem[];
   /** Candidates the edge left out, and why (re-rank mode). */
   removed?: RemovedItem[];
@@ -505,6 +551,9 @@ export interface RemovedItem {
     | "unavailable"
     | "unknown"
     | "diversity"
+    | "avoided"
+    | "over_budget"
+    | "preference"
     | "filtered"
     | (string & {});
 }
@@ -516,16 +565,18 @@ type RawItem = {
   relevance?: number;
   scores?: RecItem["scores"];
   reason?: RecItem["reason"];
+  preferences?: string[];
 };
 
 export function toRecItem(raw: RawItem & Record<string, unknown>): RecItem | null {
-  const { id, itemId, score, relevance, scores, reason, ...rest } = raw;
+  const { id, itemId, score, relevance, scores, reason, preferences, ...rest } = raw;
   const key = id ?? itemId;
   if (typeof key !== "string") return null;
   const out: RecItem = { id: key, score: score ?? 0 }; // protojson omits zero doubles
   if (relevance !== undefined) out.relevance = relevance;
   if (scores) out.scores = scores;
   if (reason) out.reason = reason;
+  if (preferences) out.preferences = preferences;
   if (Object.keys(rest).length) out.fields = rest;
   return out;
 }
@@ -1469,6 +1520,9 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     if (j.fallback) out.fallback = j.fallback;
     if (typeof j.personalized === "boolean") out.personalized = j.personalized;
     if (j.removed) out.removed = j.removed;
+    if (j.scope) out.scope = j.scope;
+    if (j.sessionApplied !== undefined) out.sessionApplied = j.sessionApplied;
+    if (j.persisted) out.persisted = j.persisted;
     return out;
   }
 
