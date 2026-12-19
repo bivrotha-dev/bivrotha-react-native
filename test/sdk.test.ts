@@ -4,6 +4,7 @@ import vectors from "../../flags-v2-vectors.json" with { type: "json" };
 import {
   type AppStateLike,
   attachLifecycle,
+  attributionFromUrl,
   Bivrotha,
   BivrothaError,
   bucket,
@@ -1218,4 +1219,185 @@ it("toRecItem keeps relevance and the blend scores as typed fields, not catalog 
     reason: { code: "candidate", text: "Selected for you" },
     fields: { title: "Boots" },
   });
+});
+
+describe("typed context and session (EV-21, EV-22)", () => {
+  const host = {
+    os: "ios",
+    osVersion: "19.1",
+    deviceModel: "iPhone17,2",
+    appName: "buyer",
+    appVersion: "3.2.0",
+    appBuild: "412",
+    appNamespace: "com.example.buyer",
+    installSource: "store",
+  };
+  const sentOf = async (c: Bivrotha) => {
+    await c.flush();
+    return c;
+  };
+
+  it("sends app, os, device, surface, screen and network from the host's constants", async () => {
+    const e = edge();
+    const c = new Bivrotha({
+      propertyKey: "pk",
+      storage: mem(),
+      fetch: e.f,
+      remoteConfig: false,
+      host,
+    });
+    await c.setConsent("granted");
+    c.setNetworkType("wifi");
+    await c.screen("Checkout");
+    await c.track("tap");
+    await sentOf(c);
+    const [view, tap] = e.got.flatMap((x) => x.body.events);
+    expect(view?.context).toMatchObject({
+      surface: "ios",
+      app: {
+        name: "buyer",
+        version: "3.2.0",
+        build: "412",
+        namespace: "com.example.buyer",
+        installSource: "store",
+      },
+      os: { name: "iOS", version: "19.1" },
+      device: { model: "iPhone17,2", type: "mobile" },
+      screen: { name: "Checkout" },
+      network: { type: "wifi" },
+    });
+    expect(tap?.context.screen).toEqual({ name: "Checkout" }); // stamped on the following events
+  });
+
+  it("sends the session id in context, the $session_id attribute too, and none on revoke", async () => {
+    const e = edge();
+    const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: e.f, remoteConfig: false });
+    await c.setConsent("granted");
+    await c.track("a");
+    await c.flush();
+    await c.setConsent("denied");
+    const [a, revoke] = e.got.flatMap((x) => x.body.events);
+    expect(a?.context.sessionId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(a?.attributes.$session_id).toBe(a?.context.sessionId);
+    expect(revoke?.context.sessionId).toBeUndefined();
+  });
+
+  it("uses the host's own session id when one is handed in", async () => {
+    const e = edge();
+    const c = new Bivrotha({
+      propertyKey: "pk",
+      storage: mem(),
+      fetch: e.f,
+      remoteConfig: false,
+      sessionId: () => "host-7",
+    });
+    await c.setConsent("granted");
+    await c.track("a");
+    await c.flush();
+    expect(e.got[0]?.body.events[0]?.context.sessionId).toBe("host-7");
+  });
+
+  it("rolls the session on the property's timeout from the remote config", async () => {
+    let now = 1_700_000_000_000;
+    const e = edge(200, { sessionTimeoutSeconds: 60 });
+    const c = new Bivrotha({
+      propertyKey: "pk",
+      storage: mem(),
+      fetch: e.f,
+      now: () => now,
+    });
+    await c.setConsent("granted");
+    await c.track("a");
+    now += 30_000;
+    await c.track("b");
+    now += 70_000; // past 60 s, far inside the 30 min default
+    await c.track("c");
+    await c.flush();
+    const [a, b, d] = e.got.flatMap((x) => x.body.events).map((x) => x.context.sessionId);
+    expect(b).toBe(a);
+    expect(d).not.toBe(a);
+  });
+
+  it("a deep link's utm parameters become context.campaign for the session", async () => {
+    const e = edge();
+    const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: e.f, remoteConfig: false });
+    await c.setConsent("granted");
+    c.setCampaign(attributionFromUrl("shop://item/9?utm_source=News&utm_campaign=spring&token=x"));
+    await c.track("a");
+    await c.flush();
+    expect(e.got[0]?.body.events[0]?.context.campaign).toEqual({ source: "News", name: "spring" });
+  });
+
+  it("the lifecycle glue passes NetInfo's connection type and the link's campaign on", async () => {
+    const calls: string[] = [];
+    const client = {
+      track: async (n: string) => void calls.push(`track ${n}`),
+      screen: async () => {},
+      flush: async () => {},
+      resume: async () => {},
+      setOnline: (o: boolean) => void calls.push(`online ${o}`),
+      setNetworkType: (t: string | null | undefined) => void calls.push(`net ${t}`),
+      setCampaign: (a: Record<string, unknown>) => void calls.push(`campaign ${a.utm_source}`),
+    };
+    let netFn: ((s: { isConnected: boolean | null; type?: string }) => void) | undefined;
+    const off = attachLifecycle(client, {
+      AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
+      Linking: {
+        getInitialURL: async () => "shop://x?utm_source=mail",
+        addEventListener: () => ({ remove() {} }),
+      },
+      NetInfo: {
+        addEventListener: (fn) => {
+          netFn = fn;
+          return () => {};
+        },
+      },
+    });
+    netFn?.({ isConnected: true, type: "cellular" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(calls).toContain("net cellular");
+    expect(calls.indexOf("campaign mail")).toBeLessThan(calls.indexOf("track deep_link_opened"));
+    off();
+  });
+});
+
+// EV-21, EV-22: the typedContext section of the one conformance file (browser and mobile SDKs).
+type TypedContextCase = {
+  name: string;
+  sdks?: string[];
+  init?: Record<string, unknown>;
+  steps: { do: string; name?: string; state?: string }[];
+  expect: { sent?: string[][]; sessionId?: string; context?: Record<string, unknown> };
+};
+const typedContextCases = (
+  whole as unknown as { typedContext: { cases: TypedContextCase[] } }
+).typedContext.cases.filter((c) => !c.sdks || c.sdks.includes("react-native"));
+it.each(typedContextCases)("conformance typedContext: $name", async (c) => {
+  const e = edge();
+  const bv = new Bivrotha({
+    propertyKey: "pk",
+    storage: mem(),
+    fetch: e.f,
+    remoteConfig: false,
+    ...(c.init as object),
+  });
+  for (const s of c.steps) {
+    if (s.do === "consent") await bv.setConsent(s.state as "granted" | "denied");
+    else if (s.do === "track") await bv.track(s.name ?? "e");
+    else if (s.do === "flush") await bv.flush();
+    else throw new Error(`unknown step ${s.do}`);
+  }
+  await bv.flush();
+  const events = e.got.flatMap((x) => x.body.events);
+  if (c.expect.sent)
+    expect(e.got.map((x) => x.body.events.map((v) => v.eventName))).toEqual(c.expect.sent);
+  expect(events.length).toBeGreaterThan(0);
+  for (const v of events) if (c.expect.context) expect(v.context).toMatchObject(c.expect.context);
+  if (c.expect.sessionId === "same") {
+    expect(new Set(events.map((v) => v.context.sessionId)).size).toBe(1);
+    expect(String(events[0]?.context.sessionId)).toMatch(/^[0-9a-f-]{36}$/);
+  } else if (c.expect.sessionId) {
+    for (const v of events) expect(v.context.sessionId).toBe(c.expect.sessionId);
+  }
 });
