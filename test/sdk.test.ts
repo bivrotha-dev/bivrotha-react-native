@@ -1,31 +1,73 @@
-import { expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import whole from "../../conformance.json" with { type: "json" };
 import vectors from "../../flags-v2-vectors.json" with { type: "json" };
 import {
+  type AppStateLike,
+  attachLifecycle,
   Bivrotha,
+  BivrothaError,
   bucket,
   type Decision,
   type EvalContext,
   evaluateWith,
   type Flag,
+  mmkvStorage,
+  type RemoteConfig,
+  redact,
+  rejectReason,
+  type SdkError,
   type Storage,
+  sqliteStorage,
+  type WireEvent,
 } from "../src/index";
 
-const mem = (m = new Map<string, string>()): Storage & { m: Map<string, string> } => ({
-  m,
-  getItem: async (k) => m.get(k) ?? null,
-  setItem: async (k, v) => void m.set(k, v),
-  removeItem: async (k) => void m.delete(k),
-});
+type Mem = Storage & { m: Map<string, string>; reads: string[]; writes: string[] };
+/** In-memory storage that records the keys it reads and writes. */
+const mem = (m = new Map<string, string>()): Mem => {
+  const s: Mem = {
+    m,
+    reads: [],
+    writes: [],
+    getItem: async (k) => {
+      s.reads.push(k);
+      return m.get(k) ?? null;
+    },
+    setItem: async (k, v) => {
+      s.writes.push(k);
+      m.set(k, v);
+    },
+    removeItem: async (k) => void m.delete(k),
+  };
+  return s;
+};
 
-function edge(status = 200) {
-  const got: { url: string; body: { events: Record<string, unknown>[] } }[] = [];
+/** Events on disk, oldest first: the chunks from the index's head to its tail. */
+function queued(m: Map<string, string>): { eventName: string }[] {
+  const i = JSON.parse(m.get("bvr_qi") ?? '{"h":0,"t":-1}') as { h: number; t: number };
+  const out: { eventName: string }[] = [];
+  for (let seq = i.h; seq <= i.t; seq++) out.push(...JSON.parse(m.get(`bvr_q:${seq}`) ?? "[]"));
+  return out;
+}
+const chunkKeys = (m: Map<string, string>) => [...m.keys()].filter((k) => k.startsWith("bvr_q:"));
+
+const quiet = { error() {}, warn() {}, info() {}, debug() {} };
+const isConfig = (u: unknown) => String(u).includes("/v1/sdk-config");
+
+/** A recording edge: batches answer `status`; the remote config is `cfg` and is not recorded. */
+function edge(status = 200, cfg: RemoteConfig = {}) {
+  const got: { url: string; body: { events: WireEvent[] } }[] = [];
   const f: typeof fetch = async (u, init) => {
+    if (isConfig(u)) return new Response(JSON.stringify(cfg));
     got.push({ url: String(u), body: JSON.parse(String(init?.body)) });
     return new Response("{}", { status });
   };
   return { got, f };
 }
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 it("sends nothing before consent is set, then flushes with wire shape", async () => {
   const s = mem();
@@ -38,9 +80,9 @@ it("sends nothing before consent is set, then flushes with wire shape", async ()
   await c.setConsent("granted");
   expect(e.got).toHaveLength(1);
   expect(e.got[0]?.url).toBe("https://e/v1/batch?k=pk");
-  const ev = e.got[0]?.body.events[0] as Record<string, never>;
-  expect(ev.eventName).toBe("a");
-  expect(ev.provenance).toMatchObject({ sdk: "bivrotha-react-native" });
+  const ev = e.got[0]?.body.events[0];
+  expect(ev?.eventName).toBe("a");
+  expect(ev?.provenance).toMatchObject({ sdk: "bivrotha-react-native" });
 });
 
 it("denied drops events", async () => {
@@ -58,41 +100,56 @@ it("disk queue survives restart", async () => {
   const down: typeof fetch = async () => {
     throw new Error("offline");
   };
-  const c1 = new Bivrotha({ propertyKey: "pk", storage: s, fetch: down });
+  const c1 = new Bivrotha({ propertyKey: "pk", storage: s, fetch: down, logger: quiet });
   await c1.setConsent("granted");
   await c1.track("a");
   await c1.track("b");
+  c1.destroy();
   const e = edge();
   const c2 = new Bivrotha({ propertyKey: "pk", storage: s, fetch: e.f });
   await c2.setConsent("granted");
   expect(e.got[0]?.body.events.map((x) => x.eventName)).toEqual(["a", "b"]);
-  expect(JSON.parse(s.m.get("bvr_q") ?? "x")).toEqual([]);
+  expect(queued(s.m)).toEqual([]);
+  expect(chunkKeys(s.m)).toEqual([]);
 });
 
 it("keeps queue on 5xx, drops on 4xx", async () => {
   const s = mem();
-  const c = new Bivrotha({ propertyKey: "pk", storage: s, fetch: edge(503).f });
+  const c = new Bivrotha({ propertyKey: "pk", storage: s, fetch: edge(503).f, logger: quiet });
   await c.setConsent("granted");
   await c.track("a");
   await c.flush();
-  expect(JSON.parse(s.m.get("bvr_q") ?? "[]")).toHaveLength(1);
-  const c2 = new Bivrotha({ propertyKey: "pk", storage: s, fetch: edge(400).f });
+  c.destroy();
+  expect(queued(s.m)).toHaveLength(1);
+  const errors: SdkError[] = [];
+  const c2 = new Bivrotha({
+    propertyKey: "pk",
+    storage: s,
+    logger: quiet,
+    onError: (e) => errors.push(e),
+    fetch: async (u) =>
+      isConfig(u) ? new Response("{}") : new Response('{"error":"invalid_event"}', { status: 400 }),
+  });
   await c2.setConsent("granted");
-  expect(JSON.parse(s.m.get("bvr_q") ?? "[]")).toHaveLength(0);
+  expect(queued(s.m)).toHaveLength(0);
+  // a permanent 4xx is reported with the status and the edge's error code, not dropped silently
+  expect(errors).toHaveLength(1);
+  expect(errors[0]).toMatchObject({ kind: "send", events: 1, status: 400, code: "invalid_event" });
+  expect(errors[0]?.error).toBeInstanceOf(BivrothaError);
 });
 
 it("revoke purges storage and notifies", async () => {
   const s = mem();
   const e = edge();
-  const c = new Bivrotha({ propertyKey: "pk", storage: s, fetch: edge(503).f });
+  const c = new Bivrotha({ propertyKey: "pk", storage: s, fetch: edge(503).f, logger: quiet });
   await c.setConsent("granted");
   await c.track("a");
+  c.destroy();
   const c2 = new Bivrotha({ propertyKey: "pk", storage: s, fetch: e.f });
   await c2.setConsent("granted");
   await c2.track("b");
   await c2.setConsent("denied");
-  expect(s.m.has("bvr_q")).toBe(false);
-  expect(s.m.has("bvr_aid")).toBe(false);
+  expect([...s.m.keys()]).toEqual([]); // queue index, chunks, config cache, ids: all gone
   expect(e.got.at(-1)?.body.events[0]?.eventName).toBe("consent.revoke");
 });
 
@@ -102,18 +159,29 @@ it("identify scopes later events to the account", async () => {
   await c.setConsent("granted");
   await c.identify("acct-1");
   await c.flush();
-  const ev = e.got[0]?.body.events[0] as Record<string, Record<string, string>>;
-  expect(ev?.subject?.accountId).toBe("acct-1");
-  expect(ev?.subject?.propertyIdScoped).toMatch(/^[0-9a-f-]{36}$/);
+  const ev = e.got[0]?.body.events[0];
+  expect(ev?.subject.accountId).toBe("acct-1");
+  expect(ev?.subject.propertyIdScoped).toMatch(/^[0-9a-f-]{36}$/);
 });
 
 // The mobile section of the one conformance file, shared with every mobile SDK: sdk/conformance.json
-type Step = { do: string; name?: string; state?: string; times?: number };
+type Step = { do: string; name?: string; state?: string; times?: number; ms?: number };
+type RuleVector = {
+  name: string;
+  config: RemoteConfig;
+  sdkVersion: string;
+  visitor: string;
+  sampleRate?: number;
+  events: { name: string; attributes?: Record<string, unknown> }[];
+  expect: { name: string; attributes: Record<string, unknown> }[];
+};
 const shared = whole.mobile as unknown as {
   invariants: { eventId: string; purpose: string; schemaVersion: number };
   bucket: { salt: string; flag: string; subject: string; value: string }[];
+  rules: RuleVector[];
   cases: {
     name: string;
+    requires?: string[];
     steps: Step[];
     expect: {
       sent?: string[][];
@@ -121,22 +189,45 @@ const shared = whole.mobile as unknown as {
       path?: string;
       storageEmpty?: boolean;
       queueEmpty?: boolean;
+      errors?: string[];
     };
   }[];
 };
 
-it.each(shared.cases)("conformance: $name", async ({ steps, expect: want }) => {
+/** What this runner can do; a case that `requires` anything else is skipped. */
+const ABILITIES = ["timer"];
+const runnable = shared.cases.filter((c) => (c.requires ?? []).every((r) => ABILITIES.includes(r)));
+
+it("runs every shared mobile case, the timer cases included", () => {
+  expect(runnable).toHaveLength(shared.cases.length);
+  const timed = shared.cases.filter((c) => c.requires?.includes("timer"));
+  expect(timed.length).toBeGreaterThanOrEqual(4);
+});
+
+it.each(runnable)("conformance: $name", async ({ steps, expect: want }) => {
+  vi.useFakeTimers();
   const s = mem();
   const sent: { url: string; events: Record<string, unknown>[] }[] = [];
+  const errors: string[] = [];
   let net = "ok";
   const f: typeof fetch = async (u, init) => {
     if (net === "offline") throw new Error("offline");
+    if (isConfig(u)) return new Response("{}");
     if (net === "503") return new Response("", { status: 503 });
     const body = JSON.parse(String(init?.body)) as { events: Record<string, unknown>[] };
     sent.push({ url: String(u), events: body.events });
     return new Response("{}", { status: 200 });
   };
-  const mk = () => new Bivrotha({ propertyKey: "pk", storage: s, fetch: f, endpoint: "https://e" });
+  const mk = () =>
+    new Bivrotha({
+      propertyKey: "pk",
+      storage: s,
+      fetch: f,
+      endpoint: "https://e",
+      logger: quiet,
+      // the failed config read while offline is not part of the shared expectations
+      onError: (e) => void (e.kind !== "config" && errors.push(e.kind)),
+    });
   let c = mk();
   for (const st of steps) {
     if (st.do === "track")
@@ -144,14 +235,22 @@ it.each(shared.cases)("conformance: $name", async ({ steps, expect: want }) => {
     else if (st.do === "flush") await c.flush();
     else if (st.do === "consent") await c.setConsent(st.state as "granted" | "denied");
     else if (st.do === "net") net = st.state as string;
-    else if (st.do === "restart") c = mk();
+    else if (st.do === "restart") {
+      c.destroy();
+      c = mk();
+    } else if (st.do === "advance") await vi.advanceTimersByTimeAsync(st.ms as number);
     else throw new Error(`unknown step ${st.do}`);
   }
+  c.destroy();
   if (want.sent) expect(sent.map((x) => x.events.map((e) => e.eventName))).toEqual(want.sent);
   if (want.sentCounts) expect(sent.map((x) => x.events.length)).toEqual(want.sentCounts);
   if (want.path) expect(sent[0]?.url).toBe(`https://e${want.path}`);
   if (want.storageEmpty) expect(s.m.size).toBe(0);
-  if (want.queueEmpty) expect(JSON.parse(s.m.get("bvr_q") ?? "[]")).toEqual([]);
+  if (want.queueEmpty) {
+    expect(queued(s.m)).toEqual([]);
+    expect(chunkKeys(s.m)).toEqual([]);
+  }
+  if (want.errors) expect(errors).toEqual(want.errors);
   const inv = shared.invariants;
   for (const e of sent.flatMap((x) => x.events)) {
     expect(e.eventId).toMatch(new RegExp(inv.eventId));
@@ -302,7 +401,13 @@ it.each((whole as unknown as { recommend: { cases: LookalikeCase[] } }).recommen
       });
       return new Response(JSON.stringify(c.response ?? {}));
     };
-    const bv = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: f, endpoint: "https://e" });
+    const bv = new Bivrotha({
+      propertyKey: "pk",
+      storage: mem(),
+      fetch: f,
+      endpoint: "https://e",
+      remoteConfig: false,
+    });
     await bv.setConsent("granted");
     const r = await bv.recommendations(c.call.body as never);
     const want = c.result as { recId: string; items: { id: string }[]; removed: unknown };
@@ -312,3 +417,767 @@ it.each((whole as unknown as { recommend: { cases: LookalikeCase[] } }).recommen
     expect(seen).toEqual([c.request]);
   },
 );
+
+// ---- DX-45: scheduled flush, backoff retry, request timeout, connectivity ----
+
+describe("scheduled flush and retry", () => {
+  const names = (got: { body: { events: WireEvent[] } }[]) =>
+    got.map((x) => x.body.events.map((e) => e.eventName));
+
+  it("sends a partial batch flushIntervalMs after its first event, with one timer", async () => {
+    vi.useFakeTimers();
+    const e = edge();
+    const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: e.f });
+    await c.setConsent("granted");
+    await c.track("a");
+    await vi.advanceTimersByTimeAsync(3000);
+    await c.track("b"); // does not restart the timer
+    await c.track("c");
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(e.got).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(names(e.got)).toEqual([["a", "b", "c"]]);
+    expect(vi.getTimerCount()).toBe(0); // idle: nothing scheduled
+  });
+
+  it("flushIntervalMs 0 turns the timer off; remote batch.intervalMs overrides it", async () => {
+    vi.useFakeTimers();
+    const e = edge();
+    const off = new Bivrotha({
+      propertyKey: "pk",
+      storage: mem(),
+      fetch: e.f,
+      flushIntervalMs: 0,
+    });
+    await off.setConsent("granted");
+    await off.track("a");
+    expect(vi.getTimerCount()).toBe(0);
+    await off.flush();
+    expect(names(e.got)).toEqual([["a"]]);
+
+    const r = edge(200, { batch: { intervalMs: 250, size: 2 } });
+    const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: r.f, flushIntervalMs: 0 });
+    await c.setConsent("granted");
+    await c.track("a");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(names(r.got)).toEqual([["a"]]);
+    await c.track("b");
+    await c.track("c"); // remote batch.size 2: sent when the second event arrives
+    expect(names(r.got)).toEqual([["a"], ["b", "c"]]);
+  });
+
+  it("backs off 1 s, 2 s, 4 s ... capped at 60 s, then drops after maxRetries", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(1); // no jitter: the full delay every time
+    const s = mem();
+    const at: number[] = [];
+    const errors: SdkError[] = [];
+    const t0 = Date.now();
+    const c = new Bivrotha({
+      propertyKey: "pk",
+      storage: s,
+      logger: quiet,
+      onError: (e) => errors.push(e),
+      fetch: async (u) => {
+        if (isConfig(u)) return new Response("{}");
+        at.push(Date.now() - t0);
+        return new Response("", { status: 503 });
+      },
+    });
+    await c.setConsent("granted");
+    await c.track("a");
+    await vi.advanceTimersByTimeAsync(600_000);
+    // first attempt when the flush timer fires, then the backoff
+    expect(at).toEqual([5000, 6000, 8000, 12000, 20000, 36000, 68000, 128000, 188000, 248000]);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({ kind: "send", events: 1, status: 503 });
+    expect(queued(s.m)).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("maxRetries 0 never drops; Retry-After is honoured when longer than the backoff", async () => {
+    vi.useFakeTimers();
+    const s = mem();
+    let n = 0;
+    const errors: SdkError[] = [];
+    const c = new Bivrotha({
+      propertyKey: "pk",
+      storage: s,
+      logger: quiet,
+      retry: { maxRetries: 0, baseDelayMs: 10, maxDelayMs: 100 },
+      onError: (e) => errors.push(e),
+      fetch: async (u) => {
+        if (isConfig(u)) return new Response("{}");
+        n++;
+        return new Response("", { status: 429, headers: { "retry-after": "30" } });
+      },
+    });
+    await c.setConsent("granted");
+    await c.track("a");
+    await c.flush();
+    expect(n).toBe(1);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(n).toBe(1); // the backoff alone (at most 10 ms) would have retried long ago
+    await vi.advanceTimersByTimeAsync(1);
+    expect(n).toBe(2);
+    await vi.advanceTimersByTimeAsync(30_000 * 20);
+    expect(n).toBeGreaterThan(12);
+    expect(errors).toEqual([]);
+    expect(queued(s.m)).toHaveLength(1);
+    c.destroy();
+  });
+
+  it("aborts a request after requestTimeoutMs and keeps the batch", async () => {
+    vi.useFakeTimers();
+    const s = mem();
+    let aborted = 0;
+    const c = new Bivrotha({
+      propertyKey: "pk",
+      storage: s,
+      logger: quiet,
+      remoteConfig: false,
+      requestTimeoutMs: 700,
+      fetch: (_u, init) =>
+        new Promise((_ok, fail) => {
+          init?.signal?.addEventListener("abort", () => {
+            aborted++;
+            fail(new Error("aborted"));
+          });
+        }),
+    });
+    await c.setConsent("granted");
+    await c.track("a");
+    const sending = c.flush();
+    await vi.advanceTimersByTimeAsync(699);
+    expect(aborted).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    await sending;
+    expect(aborted).toBe(1);
+    expect(queued(s.m)).toHaveLength(1);
+    c.destroy();
+  });
+
+  it("offline: no timer, no request, no drop; back online flushes at once", async () => {
+    vi.useFakeTimers();
+    const s = mem();
+    const e = edge();
+    const errors: SdkError[] = [];
+    const c = new Bivrotha({
+      propertyKey: "pk",
+      storage: s,
+      fetch: e.f,
+      onError: (x) => errors.push(x),
+    });
+    await c.setConsent("granted");
+    const app: AppStateLike = { currentState: "active", addEventListener: () => ({ remove() {} }) };
+    let net: ((st: { isConnected: boolean | null }) => void) | undefined;
+    let unsubscribed = false;
+    const detach = attachLifecycle(c, {
+      AppState: app,
+      NetInfo: {
+        addEventListener: (fn) => {
+          net = fn;
+          return () => {
+            unsubscribed = true;
+          };
+        },
+      },
+    });
+    await c.flush(); // app_opened
+    expect(names(e.got)).toEqual([["app_opened"]]);
+    net?.({ isConnected: false });
+    await c.track("a");
+    await c.track("b");
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await c.flush(); // even a manual flush waits for the network
+    expect(e.got).toHaveLength(1);
+    expect(queued(s.m)).toHaveLength(2);
+    net?.({ isConnected: null }); // unknown counts as online
+    await vi.advanceTimersByTimeAsync(0);
+    expect(names(e.got)).toEqual([["app_opened"], ["a", "b"]]);
+    expect(errors).toEqual([]);
+    detach();
+    expect(unsubscribed).toBe(true);
+  });
+
+  it("returning to the foreground re-reads the config and flushes", async () => {
+    const calls: string[] = [];
+    const sent: string[][] = [];
+    const c = new Bivrotha({
+      propertyKey: "pk",
+      storage: mem(),
+      fetch: async (u, init) => {
+        calls.push(new URL(String(u)).pathname);
+        if (isConfig(u)) return new Response("{}");
+        const body = JSON.parse(String(init?.body)) as { events: WireEvent[] };
+        sent.push(body.events.map((e) => e.eventName));
+        return new Response("{}");
+      },
+    });
+    await c.setConsent("granted");
+    let change: ((s: string) => void) | undefined;
+    attachLifecycle(c, {
+      AppState: {
+        currentState: "background",
+        addEventListener: (_t, fn) => {
+          change = fn;
+          return { remove() {} };
+        },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    calls.length = 0;
+    change?.("active");
+    await new Promise((r) => setTimeout(r, 10));
+    expect(calls).toEqual(["/v1/sdk-config", "/v1/batch"]);
+    expect(sent).toEqual([["app_opened", "app_opened"]]);
+    c.destroy();
+  });
+
+  it("destroy stops the timer and all sending; reset clears the queue", async () => {
+    vi.useFakeTimers();
+    const s = mem();
+    const e = edge();
+    const c = new Bivrotha({ propertyKey: "pk", storage: s, fetch: e.f });
+    await c.setConsent("granted");
+    await c.track("a");
+    await c.reset();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(queued(s.m)).toEqual([]);
+    await c.track("b");
+    c.destroy();
+    expect(vi.getTimerCount()).toBe(0);
+    await c.flush();
+    await c.track("c");
+    expect(e.got).toHaveLength(0);
+    expect(queued(s.m).map((x) => x.eventName)).toEqual(["b"]); // kept for the next client
+  });
+});
+
+// ---- DX-43: browser option names and remote-config rules ----
+
+describe("remote rules and options", () => {
+  it.each(shared.rules)("conformance rules: $name", (v) => {
+    const got = v.events
+      .filter((e) => !rejectReason(v.config, e.name, v.sdkVersion, v.visitor, v.sampleRate ?? 1))
+      .map((e) => ({ name: e.name, attributes: redact(e.attributes ?? {}, v.config.redact) }));
+    expect(got).toEqual(v.expect);
+  });
+
+  it("applies deny lists, sampling and redaction, then the kill switch on foreground", async () => {
+    const s = mem();
+    let cfg: RemoteConfig = {
+      redact: ["email"],
+      denyEvents: ["debug_*"],
+      sampling: { events: { scroll: 0 } },
+    };
+    const sent: WireEvent[] = [];
+    let batches = 0;
+    const f: typeof fetch = async (u, init) => {
+      if (isConfig(u)) return new Response(JSON.stringify(cfg));
+      batches++;
+      sent.push(...(JSON.parse(String(init?.body)) as { events: WireEvent[] }).events);
+      return new Response("{}");
+    };
+    const c = new Bivrotha({ propertyKey: "pk", storage: s, fetch: f });
+    await c.track("held_before_consent", { email: "x@y.z" }); // rules reach these at the grant
+    await c.setConsent("granted");
+    await c.track("listing_viewed", { email: "a@b.c", listingId: "l_1" });
+    await c.track("debug_x");
+    await c.track("scroll");
+    await c.flush();
+    expect(sent.map((e) => e.eventName)).toEqual(["held_before_consent", "listing_viewed"]);
+    expect(sent[0]?.attributes).not.toHaveProperty("email");
+    expect(sent[1]?.attributes).toMatchObject({ listingId: "l_1" });
+    expect(sent[1]?.attributes).not.toHaveProperty("email");
+    expect(JSON.parse(s.m.get("bvr_cfg") ?? "{}")).toEqual(cfg);
+
+    const before = batches;
+    cfg = { enabled: false };
+    await c.track("queued");
+    await c.resume(); // what attachLifecycle calls on app_opened
+    await c.track("anything");
+    await c.flush();
+    expect(batches).toBe(before); // no POST /v1/batch leaves the device
+    expect(queued(s.m)).toEqual([]);
+    c.destroy();
+
+    // cold start with no network: the cached kill switch still holds
+    const c2 = new Bivrotha({
+      propertyKey: "pk",
+      storage: s,
+      logger: quiet,
+      fetch: async () => {
+        throw new Error("offline");
+      },
+    });
+    await c2.setConsent("granted");
+    expect(c2.config.enabled).toBe(false);
+    await c2.track("x");
+    expect(queued(s.m)).toEqual([]);
+  });
+
+  it("the cached redaction holds on an offline cold start", async () => {
+    const s = mem();
+    const f = edge(200, { redact: ["a.*.b"] }).f;
+    const c = new Bivrotha({ propertyKey: "pk", storage: s, fetch: f });
+    await c.setConsent("granted");
+    c.destroy();
+    const c2 = new Bivrotha({
+      propertyKey: "pk",
+      storage: s,
+      logger: quiet,
+      fetch: async () => {
+        throw new Error("offline");
+      },
+    });
+    await c2.setConsent("granted");
+    await c2.track("e", { a: { x: { b: 1, keep: 2 } } });
+    c2.destroy();
+    expect((queued(s.m)[0] as WireEvent).attributes).toMatchObject({ a: { x: { keep: 2 } } });
+    expect(JSON.stringify(queued(s.m))).not.toContain('"b"');
+  });
+
+  it("a config of the wrong shape never makes track() throw", async () => {
+    const bad = { denyEvents: "debug_*", redact: 7, sampling: [], batch: "x", endpoint: 5 };
+    const e = edge(200, bad as unknown as RemoteConfig);
+    const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: e.f });
+    await c.setConsent("granted");
+    await c.track("debug_x", { email: "kept" });
+    await c.flush();
+    expect(e.got[0]?.url).toBe("https://edge.bivrotha.com/v1/batch?k=pk");
+    expect(e.got[0]?.body.events[0]?.attributes).toMatchObject({ email: "kept" });
+  });
+
+  it("remote endpoint moves sends to the regional host; proxy wins over both", async () => {
+    const urls: string[] = [];
+    const f: typeof fetch = async (u) => {
+      urls.push(String(u));
+      return new Response(isConfig(u) ? '{"endpoint":"https://eu.edge.test/"}' : "{}");
+    };
+    const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: f, endpoint: "https://e" });
+    await c.setConsent("granted");
+    await c.track("a");
+    await c.flush();
+    expect(urls).toEqual(["https://e/v1/sdk-config?k=pk", "https://eu.edge.test/v1/batch?k=pk"]);
+
+    urls.length = 0;
+    const p = new Bivrotha({
+      propertyKey: "pk",
+      storage: mem(),
+      fetch: f,
+      endpoint: "https://e",
+      proxy: "https://shop.example/bv/",
+    });
+    await p.setConsent("granted");
+    await p.track("a");
+    await p.flush();
+    expect(urls).toEqual([
+      "https://shop.example/bv/v1/sdk-config?k=pk",
+      "https://shop.example/bv/v1/batch?k=pk",
+    ]);
+    const insecure = { propertyKey: "pk", storage: mem(), proxy: "http://x.test" };
+    expect(() => new Bivrotha(insecure)).toThrow(/https/);
+  });
+
+  it("beforeSend edits or drops; a throwing hook drops the event and reports it", async () => {
+    const e = edge();
+    const errors: SdkError[] = [];
+    const c = new Bivrotha({
+      propertyKey: "pk",
+      storage: mem(),
+      fetch: e.f,
+      logger: quiet,
+      remoteConfig: false,
+      onError: (x) => errors.push(x),
+      beforeSend: (ev) => {
+        if (ev.eventName === "drop") return null;
+        if (ev.eventName === "boom") throw new Error("hook failed");
+        return { ...ev, attributes: { ...ev.attributes, seen: true } };
+      },
+    });
+    await c.setConsent("granted");
+    await c.track("keep");
+    await c.track("drop");
+    await c.track("boom");
+    await c.flush();
+    const events = e.got.flatMap((x) => x.body.events);
+    expect(events.map((x) => x.eventName)).toEqual(["keep"]);
+    expect(events[0]?.attributes).toMatchObject({ seen: true });
+    expect(errors.map((x) => x.kind)).toEqual(["hook"]);
+  });
+
+  it("an onError that throws does not break tracking", async () => {
+    const e = edge();
+    const c = new Bivrotha({
+      propertyKey: "pk",
+      storage: mem(),
+      fetch: e.f,
+      logger: quiet,
+      remoteConfig: false,
+      onError: () => {
+        throw new Error("handler bug");
+      },
+    });
+    await c.setConsent("granted");
+    await c.track("big", { x: "y".repeat(20_000) });
+    await c.track("ok");
+    await c.flush();
+    expect(e.got.flatMap((x) => x.body.events).map((x) => x.eventName)).toEqual(["ok"]);
+  });
+
+  it("sampleRate 0 sends nothing but consent events; the default sends everything", async () => {
+    const e = edge();
+    const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: e.f, sampleRate: 0 });
+    await c.setConsent("granted");
+    await c.track("a");
+    await c.track("consent.update");
+    await c.flush();
+    expect(e.got.flatMap((x) => x.body.events).map((x) => x.eventName)).toEqual(["consent.update"]);
+  });
+
+  it("events carry a session id that changes after sessionTimeoutMs of inactivity", async () => {
+    let now = 1_700_000_000_000;
+    const e = edge();
+    const c = new Bivrotha({
+      propertyKey: "pk",
+      storage: mem(),
+      fetch: e.f,
+      remoteConfig: false,
+      sessionTimeoutMs: 1000,
+      now: () => now,
+    });
+    await c.setConsent("granted");
+    await c.track("a");
+    now += 900;
+    await c.track("b");
+    now += 1001;
+    await c.track("c");
+    await c.flush();
+    await c.setConsent("denied");
+    const events = e.got.flatMap((x) => x.body.events);
+    const [a, b, d, revoke] = events.map((x) => x.attributes.$session_id);
+    expect(events.map((x) => x.eventName)).toEqual(["a", "b", "c", "consent.revoke"]);
+    expect(a).toMatch(/^[0-9a-f-]{36}$/);
+    expect(b).toBe(a);
+    expect(d).not.toBe(a);
+    expect(revoke).toBeUndefined();
+  });
+
+  it("debug and logger: silent logs nothing, debug logs dropped events", async () => {
+    const lines: string[] = [];
+    const logger = {
+      error: (...a: unknown[]) => void lines.push(`error ${a.join(" ")}`),
+      warn: (...a: unknown[]) => void lines.push(`warn ${a.join(" ")}`),
+      info: (...a: unknown[]) => void lines.push(`info ${a.join(" ")}`),
+      debug: (...a: unknown[]) => void lines.push(`debug ${a.join(" ")}`),
+    };
+    const cfg = { denyEvents: ["x"] };
+    const base = { propertyKey: "pk", fetch: edge(200, cfg).f, logger };
+    const loud = new Bivrotha({ ...base, storage: mem(), debug: true });
+    await loud.setConsent("granted");
+    await loud.track("x");
+    expect(lines).toContain("debug [bivrotha] dropped x denied");
+    lines.length = 0;
+    const silent = new Bivrotha({ ...base, storage: mem(), debug: "silent" });
+    await silent.setConsent("granted");
+    await silent.track("x");
+    await silent.track("big", { x: "y".repeat(20_000) });
+    expect(lines).toEqual([]);
+  });
+
+  it("typed events: names and attributes are checked at compile time", async () => {
+    type Events = { listing_viewed: { listingId: string }; app_ping: { n?: number } };
+    const e = edge();
+    const c = new Bivrotha<Events>({
+      propertyKey: "pk",
+      storage: mem(),
+      fetch: e.f,
+      logger: quiet,
+      remoteConfig: false,
+    });
+    await c.setConsent("granted");
+    await c.track("listing_viewed", { listingId: "l_1" });
+    await c.track("app_ping");
+    await c.track("app_ping", { n: 1 });
+    // @ts-expect-error unknown event name
+    await c.track("listing_viewd", { listingId: "l_1" });
+    // @ts-expect-error required attributes missing
+    await c.track("listing_viewed");
+    // @ts-expect-error wrong attribute type
+    await c.track("listing_viewed", { listingId: 1 });
+    // a typed client fits the React Native glue
+    const detach = attachLifecycle(c, {
+      AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
+    });
+    detach();
+    await c.flush();
+    expect(e.got.flatMap((x) => x.body.events)).toHaveLength(7);
+  });
+});
+
+// ---- DX-46: chunked queue, byte bounds, storage adapters ----
+
+/** A synchronous key-value store, as wrapped by mmkvStorage. */
+function fakeKeyValue() {
+  const m = new Map<string, string>();
+  const kv = {
+    getString: (k: string) => m.get(k),
+    set: (k: string, v: string) => void m.set(k, v),
+    delete: (k: string) => void m.delete(k),
+  };
+  return { m, storage: mmkvStorage(kv) };
+}
+
+/** An async SQL database, as wrapped by sqliteStorage: understands exactly its four statements. */
+function fakeSql() {
+  const m = new Map<string, string>();
+  let table = false;
+  const need = () => {
+    if (!table) throw new Error("no such table: bvr_kv");
+  };
+  const db = {
+    execAsync: async (sql: string) => {
+      if (!sql.startsWith("CREATE TABLE IF NOT EXISTS bvr_kv")) throw new Error(sql);
+      table = true;
+    },
+    runAsync: async (sql: string, ...p: string[]) => {
+      need();
+      if (sql.startsWith("INSERT OR REPLACE INTO bvr_kv")) m.set(p[0] as string, p[1] as string);
+      else if (sql.startsWith("DELETE FROM bvr_kv")) m.delete(p[0] as string);
+      else throw new Error(sql);
+    },
+    getFirstAsync: async <T>(sql: string, ...p: string[]): Promise<T | null> => {
+      need();
+      if (!sql.startsWith("SELECT v FROM bvr_kv")) throw new Error(sql);
+      const v = m.get(p[0] as string);
+      return v === undefined ? null : ({ v } as T);
+    },
+  };
+  return { m, storage: sqliteStorage(db) };
+}
+
+const down: typeof fetch = async () => {
+  throw new Error("offline");
+};
+
+describe("queue storage", () => {
+  it("a track() on a 400-event queue writes two keys and reads only the tail chunk", async () => {
+    const s = mem();
+    const c = new Bivrotha({
+      propertyKey: "pk",
+      storage: s,
+      fetch: down,
+      logger: quiet,
+      remoteConfig: false,
+    });
+    await c.setConsent("granted");
+    c.setOnline(false);
+    for (let i = 0; i < 400; i++) await c.track("e", { i });
+    expect(chunkKeys(s.m)).toHaveLength(20);
+    expect(JSON.parse(s.m.get("bvr_qi") ?? "{}")).toEqual({ h: 0, t: 19, n: 400 });
+    s.reads.length = 0;
+    s.writes.length = 0;
+    await c.track("e", { i: 400 }); // the tail is full: a new chunk
+    expect(s.writes.sort()).toEqual(["bvr_q:20", "bvr_qi"]);
+    expect(s.reads.sort()).toEqual(["bvr_q:19", "bvr_qi"]);
+    s.reads.length = 0;
+    s.writes.length = 0;
+    await c.track("e", { i: 401 }); // appended to the tail
+    expect(s.writes.sort()).toEqual(["bvr_q:20", "bvr_qi"]);
+    expect(s.reads.sort()).toEqual(["bvr_q:20", "bvr_qi"]);
+    expect((s.m.get("bvr_q:20") ?? "").length).toBeLessThan(2000);
+  });
+
+  it("overflow past maxQueue removes whole head chunks and reports them", async () => {
+    const s = mem();
+    const errors: SdkError[] = [];
+    const c = new Bivrotha({
+      propertyKey: "pk",
+      storage: s,
+      fetch: down,
+      logger: quiet,
+      remoteConfig: false,
+      maxQueue: 50,
+      batchSize: 10,
+      onError: (e) => errors.push(e),
+    });
+    await c.setConsent("granted");
+    c.setOnline(false);
+    for (let i = 0; i < 51; i++) await c.track(`e${i}`);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({ kind: "queue_overflow", events: 10 });
+    expect(queued(s.m).map((e) => e.eventName)).toEqual(
+      Array.from({ length: 41 }, (_, i) => `e${i + 10}`),
+    );
+    expect(s.m.has("bvr_q:0")).toBe(false);
+  });
+
+  it("an event over maxEventBytes is dropped at track() and reported as too_large", async () => {
+    const s = mem();
+    const e = edge();
+    const errors: SdkError[] = [];
+    const c = new Bivrotha({
+      propertyKey: "pk",
+      storage: s,
+      fetch: e.f,
+      logger: quiet,
+      remoteConfig: false,
+      onError: (x) => errors.push(x),
+    });
+    await c.track("big_before_consent", { blob: "x".repeat(20 * 1024) });
+    await c.setConsent("granted");
+    await c.track("big", { blob: "x".repeat(20 * 1024) });
+    await c.track("multibyte", { blob: "\u00e9".repeat(7000) }); // 7000 characters, 14000 bytes
+    await c.track("fits", { blob: "x".repeat(11_000) });
+    await c.flush();
+    expect(errors.map((x) => [x.kind, x.events])).toEqual([
+      ["too_large", 1],
+      ["too_large", 1],
+      ["too_large", 1],
+    ]);
+    expect(e.got.flatMap((x) => x.body.events).map((x) => x.eventName)).toEqual(["fits"]);
+    const custom = new Bivrotha({
+      propertyKey: "pk",
+      storage: mem(),
+      fetch: e.f,
+      remoteConfig: false,
+      maxEventBytes: 64 * 1024,
+    });
+    await custom.setConsent("granted");
+    await custom.track("big", { blob: "x".repeat(20 * 1024) });
+    await custom.flush();
+    expect(e.got.at(-1)?.body.events[0]?.eventName).toBe("big");
+  });
+
+  it("a chunk that does not parse loses only that chunk, and says so", async () => {
+    const s = mem();
+    const e = edge();
+    const errors: SdkError[] = [];
+    const c = new Bivrotha({
+      propertyKey: "pk",
+      storage: s,
+      fetch: e.f,
+      logger: quiet,
+      remoteConfig: false,
+      onError: (x) => errors.push(x),
+    });
+    await c.setConsent("granted");
+    c.setOnline(false);
+    for (let i = 0; i < 45; i++) await c.track(`e${i}`);
+    s.m.set("bvr_q:1", '[{"eventName":"e20"'); // a torn write
+    c.setOnline(true);
+    await c.flush();
+    const sent = e.got.flatMap((x) => x.body.events).map((x) => x.eventName);
+    expect(sent).toEqual([
+      ...Array.from({ length: 20 }, (_, i) => `e${i}`),
+      ...Array.from({ length: 5 }, (_, i) => `e${i + 40}`),
+    ]);
+    expect(errors.map((x) => x.kind)).toEqual(["queue_corrupt"]);
+    expect(chunkKeys(s.m)).toEqual([]);
+  });
+
+  it("events tracked during a send are not lost when the batch is acknowledged", async () => {
+    const s = mem();
+    const sent: string[][] = [];
+    let release: (() => void) | undefined;
+    const c = new Bivrotha({
+      propertyKey: "pk",
+      storage: s,
+      remoteConfig: false,
+      fetch: async (_u, init) => {
+        const body = JSON.parse(String(init?.body)) as { events: WireEvent[] };
+        sent.push(body.events.map((e) => e.eventName));
+        if (sent.length === 1)
+          await new Promise<void>((r) => {
+            release = r;
+          });
+        return new Response("{}");
+      },
+    });
+    await c.setConsent("granted");
+    await c.track("a");
+    const first = c.flush();
+    await new Promise((r) => setTimeout(r, 0));
+    await c.track("b"); // while "a" is on the wire
+    release?.();
+    await first;
+    await c.flush();
+    expect(sent).toEqual([["a"], ["b"]]);
+    expect(queued(s.m)).toEqual([]);
+  });
+
+  describe.each([
+    [
+      "an AsyncStorage-shaped object",
+      () => {
+        const storage = mem();
+        return { m: storage.m, storage: storage as Storage };
+      },
+    ],
+    ["mmkvStorage over a key-value store", () => fakeKeyValue()],
+    ["sqliteStorage over a SQL database", () => fakeSql()],
+  ] as const)("%s", (_name, make) => {
+    const client = (storage: Storage, f: typeof fetch) =>
+      new Bivrotha({ propertyKey: "pk", storage, fetch: f, logger: quiet, remoteConfig: false });
+
+    it("500 events queued offline are all delivered once, in order, after a restart", async () => {
+      const { m, storage } = make();
+      const c1 = client(storage, down);
+      await c1.setConsent("granted");
+      c1.setOnline(false);
+      for (let i = 0; i < 500; i++) await c1.track(`e${i}`, { pad: "x".repeat(1000) });
+      c1.destroy();
+      expect(chunkKeys(m)).toHaveLength(25);
+      expect(m.has("bvr_qi")).toBe(true);
+      for (const k of chunkKeys(m)) expect((m.get(k) ?? "").length).toBeLessThan(30_000);
+      const e = edge();
+      const c2 = client(storage, e.f);
+      await c2.setConsent("granted");
+      expect(e.got.map((x) => x.body.events.length)).toEqual(Array.from({ length: 25 }, () => 20));
+      const all = e.got.flatMap((x) => x.body.events);
+      expect(all.map((x) => x.eventName)).toEqual(Array.from({ length: 500 }, (_, i) => `e${i}`));
+      expect(new Set(all.map((x) => x.eventId)).size).toBe(500);
+      expect(chunkKeys(m)).toEqual([]);
+    });
+
+    it("a queue from an older release (bvr_q) is delivered and the old key removed", async () => {
+      const { m, storage } = make();
+      const old = Array.from({ length: 45 }, (_, i) => ({ eventName: `old${i}` }));
+      await storage.setItem("bvr_q", JSON.stringify(old));
+      const e = edge();
+      const c = client(storage, e.f);
+      await c.setConsent("granted");
+      expect(e.got.map((x) => x.body.events.length)).toEqual([20, 20, 5]);
+      expect(e.got.flatMap((x) => x.body.events).map((x) => x.eventName)).toEqual(
+        old.map((x) => x.eventName),
+      );
+      expect(m.has("bvr_q")).toBe(false);
+    });
+
+    it("revoke, and the kill switch, leave no queue keys behind", async () => {
+      const { m, storage } = make();
+      const c = client(storage, down);
+      await c.setConsent("granted");
+      c.setOnline(false);
+      await c.setPersonalization(true);
+      await c.identify("acct-1");
+      for (let i = 0; i < 45; i++) await c.track("e");
+      expect(chunkKeys(m).length).toBeGreaterThan(1);
+      await c.setConsent("denied");
+      expect([...m.keys()].filter((k) => k.startsWith("bvr_"))).toEqual([]);
+
+      const killed = new Bivrotha({
+        propertyKey: "pk",
+        storage,
+        logger: quiet,
+        fetch: async (u) => new Response(isConfig(u) ? '{"enabled":false}' : "", { status: 200 }),
+      });
+      await storage.setItem("bvr_q", '[{"eventName":"old"}]');
+      await killed.setConsent("granted");
+      expect([...m.keys()].filter((k) => k.startsWith("bvr_q"))).toEqual([]);
+    });
+  });
+});

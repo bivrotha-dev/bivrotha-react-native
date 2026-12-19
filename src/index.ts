@@ -1,15 +1,64 @@
+import { type Batch, byteLength, Queue } from "./queue";
 import { ROUTES } from "./routes.gen";
+import {
+  globMatch,
+  parseConfig,
+  type RemoteConfig,
+  redact,
+  rejectReason,
+  versionKilled,
+} from "./rules";
+import type { Storage } from "./storage";
 
 // Zero-dependency mobile client. React Native supplies fetch; persistence is any
-// AsyncStorage-shaped object (pass @react-native-async-storage/async-storage or similar).
+// AsyncStorage-shaped object (see ./storage for the adapters); the queue layout is in ./queue.
 // App lifecycle, screens, deep links and push tokens live in ./lifecycle (pass RN modules in).
 export type ConsentStatus = "granted" | "denied" | "unknown";
 export type Attrs = Record<string, unknown>;
 
-export interface Storage {
-  getItem(k: string): Promise<string | null>;
-  setItem(k: string, v: string): Promise<void>;
-  removeItem(k: string): Promise<void>;
+/**
+ * Map of event name to its attribute shape (for example generated from the tracking plan). Used as
+ * `new Bivrotha<MyEvents>(...)` so a wrong event name or field fails at compile time.
+ */
+export type EventMap = Record<string, Attrs>;
+/** Loose map used when no event map is given: any name, any attributes. */
+export type AnyEvents = Record<string, Attrs>;
+/** Arguments of `track` checked against the event map; attributes are optional when all fields are. */
+export type TrackArgs<E extends EventMap> = {
+  [K in keyof E & string]: Partial<E[K]> extends E[K]
+    ? [name: K, attrs?: E[K]]
+    : [name: K, attrs: E[K]];
+}[keyof E & string];
+
+export type LogLevel = "silent" | "error" | "warn" | "info" | "debug";
+
+export interface Logger {
+  error(...a: unknown[]): void;
+  warn(...a: unknown[]): void;
+  info(...a: unknown[]): void;
+  debug(...a: unknown[]): void;
+}
+
+export interface RetryPolicy {
+  /** Consecutive 408, 429 or 5xx answers for one batch before it is dropped. Default 10; 0 = never. */
+  maxRetries?: number;
+  /** First backoff in ms (doubles each failure, full jitter). Default 1000. */
+  baseDelayMs?: number;
+  /** Backoff ceiling in ms. Default 60000. */
+  maxDelayMs?: number;
+}
+
+/** What `onError` receives. */
+export interface SdkError {
+  /** send, config, flags, hook, too_large, queue_overflow or queue_corrupt */
+  kind: string;
+  error: unknown;
+  /** Number of events affected, when known. */
+  events?: number;
+  /** HTTP status of a rejected or dropped batch. */
+  status?: number;
+  /** The edge's `error` code of a rejected batch (for example `too_large`). */
+  code?: string;
 }
 
 export interface Options {
@@ -19,10 +68,49 @@ export interface Options {
    * sent as X-Bivrotha-Visitor on profile, preference and feature reads. See setVisitorToken().
    */
   visitorToken?: string;
+  /** Edge base URL. Default https://edge.bivrotha.com. A remote `endpoint` (regional host) wins. */
   endpoint?: string;
+  /** First-party proxy base URL (https). Replaces `endpoint` and the remote `endpoint`. */
+  proxy?: string;
   storage: Storage;
+  /** Events per request and per stored chunk. Default 20. Remote `batch.size` overrides. */
   batchSize?: number;
+  /** Max events held (memory before consent, disk after); oldest dropped first. Default 500. */
   maxQueue?: number;
+  /**
+   * Largest serialized event in bytes; a larger one is dropped at track() and reported to
+   * `onError` as `too_large`. Default 12288: a batch of 20 stays under the edge's 256 KiB limit.
+   */
+  maxEventBytes?: number;
+  /**
+   * Delay before a partial batch is sent, counted from its first event. Default 5000 ms; 0 = no
+   * timer (batches still leave when full, on flush() and on lifecycle events). Remote
+   * `batch.intervalMs` overrides.
+   */
+  flushIntervalMs?: number;
+  retry?: RetryPolicy;
+  /** Abort any request after this many ms. Default 10000. */
+  requestTimeoutMs?: number;
+  /** 0..1 share of installs whose events are sent (sticky per anonymous id). Default 1. */
+  sampleRate?: number;
+  /** Inactivity after which events get a new `$session_id`. Default 30 min. */
+  sessionTimeoutMs?: number;
+  /** true = "debug". Default "warn" (errors and warnings only). */
+  debug?: boolean | LogLevel;
+  /** Custom logger; default console. */
+  logger?: Logger;
+  /**
+   * Edit or drop each event before it is queued. Return the event (possibly changed) to keep it,
+   * or null to drop it. Runs after remote-config rules and redaction.
+   */
+  beforeSend?: (event: WireEvent) => WireEvent | null;
+  /** Told about every failure the SDK handles for you: never throws into your code. */
+  onError?: (err: SdkError) => void;
+  /**
+   * Fetch the remote config (GET /v1/sdk-config) when consent is first granted and on every
+   * return to the foreground (attachLifecycle). Default true.
+   */
+  remoteConfig?: boolean;
   locale?: string;
   fetch?: typeof fetch;
   now?: () => number;
@@ -32,13 +120,6 @@ export interface Options {
    * `maxAccountsPerDevice` in GET /v1/sdk-config wins.
    */
   maxAccountsPerDevice?: number;
-}
-
-/** GET ${ROUTES.sdkConfig}. `enabled: false` is the kill switch. */
-export interface RemoteConfig {
-  enabled?: boolean;
-  maxAccountsPerDevice?: number;
-  [k: string]: unknown;
 }
 
 export interface WireEvent {
@@ -177,8 +258,9 @@ export function toRecItem(raw: RawItem & Record<string, unknown>): RecItem | nul
   return out;
 }
 
-export const SDK_VERSION = "0.4.0";
-const QKEY = "bvr_q";
+export const SDK_VERSION = "0.5.0";
+const DEFAULT_ENDPOINT = "https://edge.bivrotha.com";
+const CKEY = "bvr_cfg";
 const AKEY = "bvr_aid";
 const PKEY = "bvr_pz";
 const ACKEY = "bvr_acc";
@@ -322,13 +404,33 @@ export function evaluate(
   return evaluateWith(flag, { ...more, subject, segments, personalization: true });
 }
 
-/** 'interest.*' style glob: '*' matches any run of characters. */
-export function globMatch(pattern: string, s: string): boolean {
-  const re = pattern
-    .split("*")
-    .map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
-    .join(".*");
-  return new RegExp(`^${re}$`).test(s);
+/** First-party proxy base URL: https only (http for localhost), without a trailing slash. */
+export function proxyEndpoint(base: string): string {
+  if (!/^(https:\/\/[^/]|http:\/\/localhost(?=[:/]|$))/i.test(base))
+    throw new Error("bivrotha: proxy base must be https");
+  return base.replace(/\/+$/, "");
+}
+
+const LEVELS: LogLevel[] = ["silent", "error", "warn", "info", "debug"];
+
+function makeLogger(o: Options): Logger {
+  const max = LEVELS.indexOf(o.debug === true ? "debug" : o.debug || "warn");
+  const sink = o.logger ?? console;
+  const at =
+    (level: "error" | "warn" | "info" | "debug") =>
+    (...a: unknown[]): void => {
+      if (LEVELS.indexOf(level) <= max) sink[level]("[bivrotha]", ...a);
+    };
+  return { error: at("error"), warn: at("warn"), info: at("info"), debug: at("debug") };
+}
+
+/** ms the edge asked us to wait (Retry-After in seconds or as a date); 0 when absent. */
+function retryAfterMs(res: Response, now: number): number {
+  const v = res.headers.get("retry-after");
+  if (!v) return 0;
+  const s = Number(v);
+  const ms = Number.isFinite(s) ? s * 1000 : Date.parse(v) - now;
+  return ms > 0 ? ms : 0;
 }
 
 /**
@@ -351,10 +453,10 @@ export class BivrothaError extends Error {
   }
 }
 
-async function failed(res: Response, what: string): Promise<never> {
+async function toError(res: Response, what: string): Promise<BivrothaError> {
   const body = await res.json().catch(() => undefined);
   const code = (body as { error?: unknown } | undefined)?.error;
-  throw new BivrothaError(
+  return new BivrothaError(
     `${what}: status ${res.status}`,
     res.status,
     typeof code === "string" ? code : undefined,
@@ -362,9 +464,16 @@ async function failed(res: Response, what: string): Promise<never> {
   );
 }
 
-export class Bivrotha {
+async function failed(res: Response, what: string): Promise<never> {
+  throw await toError(res, what);
+}
+
+export class Bivrotha<E extends EventMap = AnyEvents> {
   #o: Options;
-  #endpoint: string;
+  #log: Logger;
+  #queue: Queue;
+  #retry: Required<RetryPolicy>;
+  #proxy: string | undefined;
   #status: ConsentStatus = "unknown";
   #personalization = false;
   #mem: WireEvent[] = [];
@@ -379,10 +488,56 @@ export class Bivrotha {
   #exposed = new Set<string>();
   #groupId: string | undefined;
   #cfg: RemoteConfig = {};
+  #timer: ReturnType<typeof setTimeout> | undefined;
+  /** Consecutive failed sends of any kind: sets the backoff delay. */
+  #attempt = 0;
+  /** Consecutive 408/429/5xx answers for the head batch: counted toward retry.maxRetries. */
+  #failures = 0;
+  #online = true;
+  #destroyed = false;
+  #session = { id: "", at: 0 };
 
   constructor(o: Options) {
     this.#o = o;
-    this.#endpoint = (o.endpoint ?? "https://edge.bivrotha.com").replace(/\/$/, "");
+    this.#log = makeLogger(o);
+    this.#retry = { maxRetries: 10, baseDelayMs: 1000, maxDelayMs: 60_000, ...o.retry };
+    this.#proxy = o.proxy === undefined ? undefined : proxyEndpoint(o.proxy);
+    this.#queue = new Queue(
+      o.storage,
+      () => this.#batchSize(),
+      (kind, events) =>
+        this.#report(
+          kind,
+          new Error(kind === "queue_overflow" ? "queue full: oldest events dropped" : kind),
+          events,
+        ),
+    );
+  }
+
+  /** Edge base URL: the proxy, else the remote `endpoint` (regional host), else the option. */
+  #base(): string {
+    if (this.#proxy !== undefined) return this.#proxy;
+    return (this.#cfg.endpoint ?? this.#o.endpoint ?? DEFAULT_ENDPOINT).replace(/\/$/, "");
+  }
+
+  #batchSize(): number {
+    const n = Math.floor(this.#cfg.batch?.size ?? this.#o.batchSize ?? 20);
+    return n >= 1 ? n : 20;
+  }
+
+  #report(kind: string, error: unknown, events?: number): void {
+    this.#log.warn(kind, error);
+    const err: SdkError = { kind, error };
+    if (events) err.events = events;
+    if (error instanceof BivrothaError) {
+      err.status = error.status;
+      if (error.code !== undefined) err.code = error.code;
+    }
+    try {
+      this.#o.onError?.(err);
+    } catch (e) {
+      this.#log.error("onError threw", e);
+    }
   }
 
   get consent(): ConsentStatus {
@@ -406,15 +561,35 @@ export class Bivrotha {
       if (saved) this.#anon = saved;
       else await this.#o.storage.setItem(AKEY, this.#anon);
       this.#personalization ||= (await this.#o.storage.getItem(PKEY)) === "1";
-      const pending = this.#mem;
+      // The last known config first, so the kill switch and redaction hold offline and on a cold
+      // start; then the current one (a failure is reported and the cached rules stay).
+      try {
+        const cached = await this.#o.storage.getItem(CKEY);
+        if (cached) await this.#applyConfig(parseConfig(JSON.parse(cached)), false);
+      } catch {
+        // corrupt cache: wait for the network copy
+      }
+      if (this.#o.remoteConfig !== false) await this.refreshConfig().catch(() => {});
+      // Events held before consent meet the rules now that the config is known.
+      const pending: WireEvent[] = [];
+      for (const held of this.#mem) {
+        // made under a throwaway id when this install already has one on disk
+        const subject = { ...held.subject, propertyIdScoped: this.#anon };
+        const e = this.#admit({ ...held, subject });
+        if (e) pending.push(e);
+      }
       this.#mem = [];
-      await this.#serial(async () => this.#save([...(await this.#load()), ...pending]));
+      await this.#serial(() => this.#queue.push(pending, this.#o.maxQueue ?? 500));
       await this.flush();
     } else if (s !== "granted" && was === "granted") {
       this.#mem = [];
       this.#personalization = false;
       this.#flags = undefined;
-      await this.#o.storage.removeItem(QKEY);
+      this.#disarm();
+      this.#attempt = 0;
+      this.#failures = 0;
+      await this.#serial(() => this.#queue.clear());
+      await this.#o.storage.removeItem(CKEY);
       await this.#o.storage.removeItem(AKEY);
       await this.#o.storage.removeItem(PKEY);
       await this.#o.storage.removeItem(ACKEY);
@@ -434,28 +609,80 @@ export class Bivrotha {
     }
   }
 
-  async track(name: string, attrs: Attrs = {}): Promise<void> {
-    if (this.#status === "denied") return;
+  /**
+   * Records an event. With an event map (`new Bivrotha<MyEvents>(...)`) the name and attributes are
+   * checked at compile time. A partial batch is sent `flushIntervalMs` after its first event.
+   */
+  async track(...args: TrackArgs<E>): Promise<void> {
+    const [name, attrs] = args as unknown as [string, Attrs?];
+    await this.#track(name, attrs ?? {});
+  }
+
+  async #track(name: string, attrs: Attrs = {}): Promise<void> {
+    if (this.#status === "denied" || this.#destroyed) return;
     if (this.#cfg.enabled === false) return; // remote kill switch: not even held
-    const e = this.#make(name, attrs);
+    const made = this.#make(name, attrs);
+    if (!this.#fits(made)) return;
     const max = this.#o.maxQueue ?? 500;
     if (this.#status === "unknown") {
-      this.#mem = [...this.#mem, e].slice(-max);
+      // the remote rules are fetched only after consent: setConsent applies them to these events
+      this.#mem = [...this.#mem, made].slice(-max);
       return;
     }
-    const n = await this.#serial(async () => {
-      const q = [...(await this.#load()), e].slice(-max);
-      await this.#save(q);
-      return q.length;
-    });
-    if (n >= (this.#o.batchSize ?? 20)) await this.flush();
+    const e = this.#admit(made);
+    if (!e) return;
+    const n = await this.#serial(() => this.#queue.push([e], max));
+    if (n >= this.#batchSize()) await this.flush();
+    else this.#arm();
+  }
+
+  /** False (and reported as `too_large`) when the serialized event is over `maxEventBytes`. */
+  #fits(e: WireEvent): boolean {
+    const max = this.#o.maxEventBytes ?? 12_288;
+    const bytes = byteLength(JSON.stringify(e));
+    if (bytes <= max) return true;
+    this.#report(
+      "too_large",
+      new Error(`${e.eventName}: ${bytes} bytes is over maxEventBytes (${max})`),
+      1,
+    );
+    return false;
+  }
+
+  /**
+   * Remote rules, redaction and beforeSend, in the browser SDK's order: kill switches, event
+   * lists, sampling, redaction, then the hook. Null = the event is not sent. The remote `purposes`
+   * map is kept in `config` and not applied by this release.
+   */
+  #admit(e: WireEvent): WireEvent | null {
+    const why = rejectReason(
+      this.#cfg,
+      e.eventName,
+      SDK_VERSION,
+      this.#anon,
+      this.#o.sampleRate ?? 1,
+    );
+    if (why) {
+      this.#log.debug("dropped", e.eventName, why);
+      return null;
+    }
+    const ev: WireEvent = { ...e, attributes: redact(e.attributes, this.#cfg.redact) };
+    if (!this.#o.beforeSend) return ev;
+    let out: WireEvent | null;
+    try {
+      out = this.#o.beforeSend(ev);
+    } catch (err) {
+      this.#report("hook", err, 1);
+      return null; // a failing hook must not leak an event it meant to scrub
+    }
+    return out && this.#fits(out) ? out : null;
   }
 
   /** Records a screen view (attributes.screen, plus the previous screen as attributes.from). */
   async screen(name: string, attrs: Attrs = {}): Promise<void> {
     const from = this.#screen;
     this.#screen = name;
-    await this.track(
+    await this.#track(
       "screen_view",
       from ? { screen: name, from, ...attrs } : { screen: name, ...attrs },
     );
@@ -464,7 +691,7 @@ export class Bivrotha {
   async identify(accountId: string): Promise<void> {
     if (accountId !== this.#accountId) await this.#deviceAccount(accountId);
     this.#accountId = accountId;
-    await this.track("identify");
+    await this.#track("identify");
   }
 
   /** Accounts linked to this device; past the cap the device gets a fresh anonymous id (ID-4). */
@@ -492,32 +719,50 @@ export class Bivrotha {
 
   /** Links a previous id (for example the pre-login anonymous id) to the current subject. */
   async alias(previousId: string): Promise<void> {
-    await this.track("alias", { previousId });
+    await this.#track("alias", { previousId });
   }
 
   /** Associates the user with a group (company, store, team); later events carry `$group_id`. */
   async group(id: string, traits: Attrs = {}): Promise<void> {
     this.#groupId = id;
-    await this.track("group", { ...traits, groupId: id });
+    await this.#track("group", { ...traits, groupId: id });
   }
 
   /**
-   * Fetches the property's remote SDK config (GET /v1/sdk-config). `enabled: false` is the kill
-   * switch: the queue is purged and nothing is tracked until a later config re-enables it.
+   * Fetches the property's remote SDK config (GET /v1/sdk-config) and applies it: event lists,
+   * sampling, redaction, batch size and interval, endpoint. `enabled: false` is the kill switch:
+   * the queue is purged and nothing is tracked until a later config re-enables it. Called for you
+   * at the first consent grant and on every return to the foreground unless `remoteConfig: false`.
+   * A failure is reported to `onError` (kind `config`) and rethrown; the last config stays.
    */
   async refreshConfig(): Promise<RemoteConfig> {
-    const j = (await this.#get(
-      `${ROUTES.sdkConfig}?k=${encodeURIComponent(this.#o.propertyKey)}`,
-    )) as RemoteConfig;
-    this.#cfg = j && typeof j === "object" ? j : {};
-    if (this.#cfg.enabled === false) {
-      this.#mem = [];
-      await this.#serial(() => this.#o.storage.removeItem(QKEY));
+    try {
+      const doc = await this.#get(
+        `${ROUTES.sdkConfig}?k=${encodeURIComponent(this.#o.propertyKey)}`,
+      );
+      await this.#applyConfig(parseConfig(doc), true);
+    } catch (e) {
+      this.#report("config", e);
+      throw e;
     }
     return this.#cfg;
   }
 
-  /** The last remote config fetched by refreshConfig(). */
+  /** Makes a config current; a fresh one is cached (bvr_cfg) while consent is granted. */
+  async #applyConfig(next: RemoteConfig, fresh: boolean): Promise<void> {
+    this.#cfg = next;
+    this.#log.debug("config", next);
+    const granted = this.#status === "granted";
+    if (fresh && granted) await this.#o.storage.setItem(CKEY, JSON.stringify(next));
+    // kill switch (whole property, or this SDK version): nothing is held either
+    if (next.enabled === false || versionKilled(SDK_VERSION, next.disabledSdkVersions)) {
+      this.#mem = [];
+      this.#disarm();
+      if (granted) await this.#serial(() => this.#queue.clear());
+    }
+  }
+
+  /** The remote config in force: the last one fetched, or the cached one after a cold start. */
   get config(): RemoteConfig {
     return this.#cfg;
   }
@@ -529,15 +774,91 @@ export class Bivrotha {
     this.#mem = [];
     this.#flags = undefined;
     this.#exposed.clear();
-    await this.#o.storage.removeItem(QKEY);
-    if (this.#status === "granted") await this.#o.storage.setItem(AKEY, this.#anon);
+    this.#session = { id: "", at: 0 };
+    this.#disarm();
+    this.#attempt = 0;
+    this.#failures = 0;
+    // before consent nothing was stored, so there is nothing to remove
+    if (this.#status === "granted") {
+      await this.#serial(() => this.#queue.clear());
+      await this.#o.storage.setItem(AKEY, this.#anon);
+    }
   }
 
-  /** Sends queued batches until empty or a transient failure; at-least-once, eventId dedupes. */
-  /** Sends the queue; a caller during a send waits for it, then sends what it queued since. */
+  /**
+   * Connectivity input (attachLifecycle feeds it when given a connectivity module). While offline
+   * no timer runs and nothing is sent, so no retry is used up; coming back online resets the
+   * backoff and flushes at once.
+   */
+  setOnline(online: boolean): void {
+    const was = this.#online;
+    this.#online = online;
+    if (!online) this.#disarm();
+    else if (!was) {
+      this.#attempt = 0;
+      this.#flushSoon();
+    }
+  }
+
+  /**
+   * Call when the app returns to the foreground (attachLifecycle does): re-reads the remote
+   * config unless `remoteConfig: false`, then flushes.
+   */
+  async resume(): Promise<void> {
+    if (this.#status !== "granted" || this.#destroyed) return;
+    if (this.#o.remoteConfig !== false && this.#online) await this.refreshConfig().catch(() => {});
+    await this.flush();
+  }
+
+  /** Stops the flush timer and all sending. Queued events stay on disk for the next client. */
+  destroy(): void {
+    this.#destroyed = true;
+    this.#disarm();
+  }
+
+  /** One one-shot timer at most, never an interval: an idle app schedules nothing. */
+  #schedule(ms: number): void {
+    if (this.#timer !== undefined || this.#destroyed || !this.#online) return;
+    // setTimeout takes a signed 32-bit delay; a longer one would fire at once
+    this.#timer = setTimeout(() => {
+      this.#timer = undefined;
+      this.#flushSoon();
+    }, Math.min(ms, 2_147_483_647));
+  }
+
+  /** Arms the partial-batch timer: flushIntervalMs after the first unsent event. */
+  #arm(): void {
+    const ms = this.#cfg.batch?.intervalMs ?? this.#o.flushIntervalMs ?? 5000;
+    if (ms > 0) this.#schedule(ms);
+  }
+
+  #disarm(): void {
+    if (this.#timer === undefined) return;
+    clearTimeout(this.#timer);
+    this.#timer = undefined;
+  }
+
+  /** A flush nobody awaits (timer, connectivity): a failure is reported, never left unhandled. */
+  #flushSoon(): void {
+    this.flush().catch((e: unknown) => this.#report("send", e));
+  }
+
+  /** Next attempt after exponential backoff with full jitter; `atLeast` is the Retry-After. */
+  #backoff(atLeast = 0): void {
+    this.#attempt++;
+    const grown = this.#retry.baseDelayMs * 2 ** (this.#attempt - 1);
+    this.#schedule(Math.max(atLeast, Math.random() * Math.min(this.#retry.maxDelayMs, grown)));
+  }
+
+  /**
+   * Sends the queue, one stored chunk per request; at-least-once, eventId dedupes. A caller during
+   * a send waits for it, then sends what was queued since. Nothing is sent while offline
+   * (setOnline(false)). A 408, 429 or 5xx is retried with backoff; see `retry`.
+   */
   async flush(): Promise<void> {
-    if (this.#status !== "granted") return;
+    if (this.#status !== "granted" || this.#destroyed) return;
     while (this.#flushing) await this.#flushing;
+    this.#disarm();
     this.#flushing = this.#drain().finally(() => {
       this.#flushing = undefined;
     });
@@ -546,19 +867,49 @@ export class Bivrotha {
 
   async #drain(): Promise<void> {
     for (;;) {
-      const q = await this.#serial(() => this.#load()); // after every track() already queued
-      if (q.length === 0) return;
-      const batch = q.slice(0, this.#o.batchSize ?? 20);
+      if (this.#status !== "granted" || this.#destroyed || !this.#online) return;
+      // after every track() already queued
+      const batch: Batch | null = await this.#serial(() => this.#queue.head());
+      if (!batch) return;
+      const done = async (): Promise<void> => {
+        await this.#serial(() => this.#queue.drop(batch));
+        this.#attempt = 0;
+        this.#failures = 0;
+      };
       let res: Response;
       try {
-        res = await this.#post(batch);
-      } catch {
-        return; // offline: keep on disk, retry on next flush
+        res = await this.#post(batch.events);
+      } catch (e) {
+        // offline or timed out: kept on disk, and not counted toward retry.maxRetries
+        this.#log.info("send failed, will retry", e);
+        this.#backoff();
+        return;
+      }
+      if (res.ok) {
+        await done();
+        continue;
       }
       const permanent =
         res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429;
-      if (!res.ok && !permanent) return;
-      await this.#serial(async () => this.#save((await this.#load()).slice(batch.length)));
+      if (permanent) {
+        // never accepted however often it is sent: dropped, and said so
+        this.#report("send", await toError(res, "batch rejected"), batch.events.length);
+        await done();
+        continue;
+      }
+      this.#failures++;
+      if (this.#retry.maxRetries > 0 && this.#failures >= this.#retry.maxRetries) {
+        const err = new BivrothaError(
+          `batch dropped after ${this.#failures} failed sends: status ${res.status}`,
+          res.status,
+        );
+        this.#report("send", err, batch.events.length);
+        await done();
+        continue;
+      }
+      this.#log.info(`send failed (status ${res.status}), will retry`);
+      this.#backoff(retryAfterMs(res, Date.now()));
+      return;
     }
   }
 
@@ -585,7 +936,8 @@ export class Bivrotha {
     let flags: Record<string, Flag>;
     try {
       flags = await this.#loadFlags();
-    } catch {
+    } catch (e) {
+      this.#report("flags", e);
       return miss; // a flag read must never crash the app
     }
     const flag = flags[key];
@@ -602,7 +954,7 @@ export class Bivrotha {
     const seen = `${key}\u0000${d.variant}\u0000${subject}`;
     if (d.exposure && !this.#exposed.has(seen)) {
       this.#exposed.add(seen);
-      await this.track("$exposure", { flag: key, variant: d.variant });
+      await this.#track("$exposure", { flag: key, variant: d.variant });
     }
     return d;
   }
@@ -671,8 +1023,8 @@ export class Bivrotha {
     const body: Record<string, unknown> = { ...q };
     if (this.#personalization) body.subject = this.subjectId();
     for (const k of Object.keys(body)) if (body[k] === undefined) delete body[k];
-    const res = await (this.#o.fetch ?? fetch)(
-      `${this.#endpoint}${ROUTES.recommend}?k=${encodeURIComponent(this.#o.propertyKey)}`,
+    const res = await this.#fetch(
+      `${this.#base()}${ROUTES.recommend}?k=${encodeURIComponent(this.#o.propertyKey)}`,
       {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -726,8 +1078,8 @@ export class Bivrotha {
 
   async #postJson(route: string, fields: Record<string, unknown>, what: string) {
     const body = Object.fromEntries(Object.entries(fields).filter(([, v]) => v != null));
-    const res = await (this.#o.fetch ?? fetch)(
-      `${this.#endpoint}${route}?k=${encodeURIComponent(this.#o.propertyKey)}`,
+    const res = await this.#fetch(
+      `${this.#base()}${route}?k=${encodeURIComponent(this.#o.propertyKey)}`,
       {
         method: "POST",
         headers: { "content-type": "application/json", ...this.#visitorHeaders() },
@@ -789,8 +1141,8 @@ export class Bivrotha {
     },
     markRead: async (ids: string[]): Promise<number> => {
       if (this.#status !== "granted" || ids.length === 0) return 0;
-      const res = await (this.#o.fetch ?? fetch)(
-        `${this.#endpoint}${this.#msgPath()}/read?k=${encodeURIComponent(this.#o.propertyKey)}`,
+      const res = await this.#fetch(
+        `${this.#base()}${this.#msgPath()}/read?k=${encodeURIComponent(this.#o.propertyKey)}`,
         {
           method: "POST",
           headers: { "content-type": "application/json", ...this.#visitorHeaders() },
@@ -809,8 +1161,8 @@ export class Bivrotha {
   async #prefs(method: string, body?: unknown): Promise<Record<string, unknown> | null> {
     if (this.#status !== "granted") return null;
     const path = `/v1/profiles/${encodeURIComponent(this.subjectId())}/preferences`;
-    const res = await (this.#o.fetch ?? fetch)(
-      `${this.#endpoint}${path}?k=${encodeURIComponent(this.#o.propertyKey)}`,
+    const res = await this.#fetch(
+      `${this.#base()}${path}?k=${encodeURIComponent(this.#o.propertyKey)}`,
       body
         ? {
             method,
@@ -842,7 +1194,7 @@ export class Bivrotha {
   }
 
   async #get(path: string): Promise<unknown> {
-    const res = await (this.#o.fetch ?? fetch)(`${this.#endpoint}${path}`, {
+    const res = await this.#fetch(`${this.#base()}${path}`, {
       headers: this.#visitorHeaders(),
     });
     if (!res.ok) throw new Error(`${path.split("?")[0]}: status ${res.status}`);
@@ -850,24 +1202,33 @@ export class Bivrotha {
   }
 
   #post(events: WireEvent[]): Promise<Response> {
-    const f = this.#o.fetch ?? fetch;
-    return f(`${this.#endpoint}${ROUTES.batch}?k=${encodeURIComponent(this.#o.propertyKey)}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ events }),
-    });
+    return this.#fetch(
+      `${this.#base()}${ROUTES.batch}?k=${encodeURIComponent(this.#o.propertyKey)}`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ events }),
+      },
+    );
   }
 
-  async #load(): Promise<WireEvent[]> {
+  /** Every request goes through here: aborted after requestTimeoutMs. */
+  async #fetch(url: string, init: RequestInit = {}): Promise<Response> {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), this.#o.requestTimeoutMs ?? 10_000);
     try {
-      return JSON.parse((await this.#o.storage.getItem(QKEY)) ?? "[]") as WireEvent[];
-    } catch {
-      return [];
+      return await (this.#o.fetch ?? fetch)(url, { ...init, signal: ctl.signal });
+    } finally {
+      clearTimeout(t);
     }
   }
 
-  async #save(q: WireEvent[]): Promise<void> {
-    await this.#o.storage.setItem(QKEY, JSON.stringify(q));
+  /** The session id events carry: a new one after sessionTimeoutMs without an event. */
+  #sessionId(now: number): string {
+    if (now - this.#session.at > (this.#o.sessionTimeoutMs ?? 30 * 60_000))
+      this.#session = { id: uuidv7(now), at: now };
+    this.#session.at = now;
+    return this.#session.id;
   }
 
   #make(eventName: string, attributes: Attrs): WireEvent {
@@ -877,6 +1238,13 @@ export class Bivrotha {
     if (this.#o.locale) context.locale = this.#o.locale;
     const tz = Intl.DateTimeFormat?.().resolvedOptions?.().timeZone;
     if (tz) context.timezone = tz;
+    // the revoke notice carries no profile data: no session, no group
+    const extra: Attrs = {};
+    if (eventName !== "consent.revoke") {
+      if (!("$session_id" in attributes)) extra.$session_id = this.#sessionId(now);
+      if (this.#groupId !== undefined && !("$group_id" in attributes))
+        extra.$group_id = this.#groupId;
+    }
     return {
       eventId: uuidv7(now),
       eventName,
@@ -888,16 +1256,15 @@ export class Bivrotha {
       // the edge rejects events without a purpose; events only leave after analytics consent
       purposes: ["PURPOSE_ANALYTICS"],
       context,
-      attributes:
-        this.#groupId !== undefined &&
-        eventName !== "consent.revoke" &&
-        !("$group_id" in attributes)
-          ? { ...attributes, $group_id: this.#groupId }
-          : attributes,
+      attributes: { ...attributes, ...extra },
       provenance: { sdk: "bivrotha-react-native", sdkVersion: SDK_VERSION },
     };
   }
 }
 
-export type { AppStateLike, LinkingLike } from "./lifecycle";
+export type { AppStateLike, ClientLike, LinkingLike, NetInfoLike } from "./lifecycle";
 export { attachLifecycle, attributionFromUrl, screenTracker, setPushToken } from "./lifecycle";
+export type { RemoteConfig } from "./rules";
+export { globMatch, parseConfig, redact, rejectReason, unit, versionKilled } from "./rules";
+export type { KeyValueLike, SqlDatabaseLike, Storage } from "./storage";
+export { mmkvStorage, sqliteStorage } from "./storage";
