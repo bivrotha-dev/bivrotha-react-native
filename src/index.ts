@@ -288,6 +288,17 @@ export interface Options {
    */
   attest?: AppAttestor;
   /**
+   * Write proof (EV-23): returns the visitor token your backend minted for this anonymous id
+   * (POST /v1/visitor-tokens, after your own login session or the platform's app attestation).
+   * Called when the app has no token, when it has expired, and once after the edge answers
+   * 401 visitor_token_required or 403 visitor_token_invalid, after which the batch is sent again
+   * once; the events stay in the offline queue meanwhile. Sent as X-Bivrotha-Visitor on every
+   * write. Needed when the property's writeProof is `visitor_token`, which is how an app that
+   * sends no Origin header proves where its events come from. After a device reset (a new
+   * anonymous id) it is called again.
+   */
+  visitorTokenProvider?: (anonymousId: string) => string | Promise<string>;
+  /**
    * Test mode: every edge call carries `X-Bivrotha-Test: 1`. The edge validates and answers as
    * usual but keeps the events out of profiles, audiences, destinations, billing and the network;
    * reads return real data. Init option only (no environment variable on a device).
@@ -1079,6 +1090,14 @@ async function toError(res: Response, what: string): Promise<BivrothaError> {
   );
 }
 
+/** 401 visitor_token_required or 403 visitor_token_invalid: the write proof (EV-23) was refused. */
+const needsProof = (e: BivrothaError): boolean =>
+  e.code === "visitor_token_required" || e.code === "visitor_token_invalid";
+
+/** A visitor token is "v1.<expiry seconds>.<mac>": one that has expired is asked for again. */
+const tokenExpired = (t: string): boolean =>
+  Number(/^v1\.(\d+)\./.exec(t)?.[1] ?? Number.POSITIVE_INFINITY) * 1000 < Date.now() + 30_000;
+
 async function failed(res: Response, what: string): Promise<never> {
   throw await toError(res, what);
 }
@@ -1098,6 +1117,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   #visitorToken: string | undefined;
   #appId: string | undefined;
   #appTokens: AppTokens | undefined;
+  /** The token visitorTokenProvider returned for the current anonymous id (EV-23). */
+  #writeToken: string | undefined;
   #screen: string | undefined;
   #flushing: Promise<void> | undefined;
   #chain: Promise<unknown> = Promise.resolve();
@@ -1490,6 +1511,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     const cap = this.#cfg.maxAccountsPerDevice ?? this.#o.maxAccountsPerDevice ?? 3;
     if (cap > 0 && list.length >= cap) {
       this.#anon = uuidv7();
+      this.#writeToken = undefined;
       this.#flags = undefined;
       this.#exposed.clear();
       if (granted) await this.#o.storage.setItem(AKEY, this.#anon);
@@ -1590,6 +1612,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     this.#accountId = undefined;
     this.#groupId = undefined;
     this.#anon = uuidv7();
+    this.#writeToken = undefined;
     this.#mem = [];
     this.#flags = undefined;
     this.#exposed.clear();
@@ -1734,12 +1757,29 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
         await done();
         continue;
       }
-      const rejected = await toError(res, "batch rejected");
+      let rejected = await toError(res, "batch rejected");
       if (res.status === 421 && rejected.code === "wrong_region") {
         await this.#halt(rejected); // not retried, not repeated: the queue is purged
         return;
       }
-      if (res.status >= 400 && !rejected.retryable) {
+      if (needsProof(rejected) && this.#o.visitorTokenProvider) {
+        // the property asks for write proof and ours is missing, expired or for another id: a new
+        // token, and the same batch once more
+        try {
+          res = await this.#post(fresh, true);
+        } catch (e) {
+          this.#log.info("send failed, will retry", e);
+          this.#backoff();
+          return;
+        }
+        if (res.ok) {
+          await done();
+          continue;
+        }
+        rejected = await toError(res, "batch rejected");
+      }
+      // a refused proof is fixed by the app (a token), not by this batch: it stays queued
+      if (res.status >= 400 && !rejected.retryable && !needsProof(rejected)) {
         // never accepted however often it is sent (the body says so; else a 4xx other than
         // 408/429): dropped, and said so
         this.#report("send", rejected, batch.events.length);
@@ -2232,18 +2272,38 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    * was queued: the edge moves each event's occurredAt by (its clock - sentAt), so an event held
    * offline for a week keeps its time and a wrong device clock is corrected.
    */
-  #post(events: WireEvent[]): Promise<Response> {
+  async #post(events: WireEvent[], renew = false): Promise<Response> {
     const sentAt = new Date(this.#o.now?.() ?? Date.now()).toISOString();
     return this.#fetch(
       `${this.#base()}${ROUTES.batch}?k=${encodeURIComponent(this.#o.propertyKey)}`,
       {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...(await this.#writeProof(renew)) },
         // the fields every event of the batch share go once in `defaults`, with one sentAt (EV-20)
         body: JSON.stringify(toWireBatch(events, sentAt)),
       },
       this.#failures,
     );
+  }
+
+  /**
+   * The write-proof header (EV-23): the token visitorTokenProvider returned for this anonymous id
+   * (asked for when there is none, when it has expired and when `renew`), else the static
+   * visitor token, else nothing.
+   */
+  async #writeProof(renew: boolean): Promise<Record<string, string>> {
+    const provider = this.#o.visitorTokenProvider;
+    if (provider && (renew || !this.#writeToken || tokenExpired(this.#writeToken))) {
+      try {
+        this.#writeToken = (await provider(this.#anon)) || undefined;
+      } catch (e) {
+        this.#writeToken = undefined;
+        this.#report("visitorTokenProvider", e);
+      }
+    }
+    const t =
+      (provider ? this.#writeToken : undefined) ?? this.#visitorToken ?? this.#o.visitorToken;
+    return t ? { "X-Bivrotha-Visitor": t } : {};
   }
 
   /**
