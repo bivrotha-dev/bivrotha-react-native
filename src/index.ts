@@ -865,7 +865,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     this.#env = doc.environment;
     this.#bootVariants = doc.variants;
     this.#flagsNow = Object.fromEntries(doc.flags.map((f) => [f.key, f]));
-    this.#flags = Promise.resolve(this.#flagsNow);
+    // #flags stays unset: the first load replaces this seed with the live document.
   }
 
   /** Resolves once the consent state given in the options has been applied (at once without it). */
