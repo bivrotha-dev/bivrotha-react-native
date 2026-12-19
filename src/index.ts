@@ -130,6 +130,27 @@ export interface SendOptions {
   /** Who caused this event, in place of the client's `actor` option. */
   actor?: Actor;
 }
+/** A trait value an operator takes: a string up to 1024 characters, a number or a boolean. */
+export type TraitScalar = string | number | boolean;
+/**
+ * Trait operators (EV-74) of `identify` and `traits`. Within one call they apply after the plain
+ * traits, in the order setOnce, inc, append, remove, unset; one key may be named by one operator.
+ * Each applies once per event id, so a retry never counts twice.
+ */
+export interface TraitOps {
+  /** Set a trait only when it has no value yet. */
+  setOnce?: Record<string, TraitScalar | TraitScalar[]>;
+  /** Add a number to a trait (a missing trait counts as 0). */
+  inc?: Record<string, number>;
+  /** Add values to a list trait, as a set (up to 100 values). */
+  append?: Record<string, TraitScalar | TraitScalar[]>;
+  /** Take values out of a list trait. */
+  remove?: Record<string, TraitScalar | TraitScalar[]>;
+  /** Remove traits (the same as sending null for each). */
+  unset?: string[];
+}
+/** Per-call options of `identify` and `traits`: the send options plus the trait operators. */
+export interface IdentifyOptions extends SendOptions, TraitOps {}
 /** Per-call options of `track`. */
 export interface TrackOptions extends SendOptions {
   /**
@@ -400,6 +421,12 @@ export interface WireEvent {
   /** The group the event is about (`track` option or the `groupId` option). */
   groupId?: string;
   attributes: Attrs;
+  /** Trait operators of an identify or traits event (EV-74), as the edge reads them. */
+  $setOnce?: Record<string, unknown>;
+  $inc?: Record<string, number>;
+  $append?: Record<string, unknown>;
+  $remove?: Record<string, unknown>;
+  $unset?: string[];
   /**
    * Your sequence number for this event within one subject (EV-26): a non-negative whole number
    * that grows with each event you send for that subject. When two writes of one trait carry one,
@@ -1241,7 +1268,11 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     await this.#track(name, attrs ?? {}, opts);
   }
 
-  async #track(name: string, attrs: Attrs = {}, to?: TrackOptions): Promise<void> {
+  async #track(
+    name: string,
+    attrs: Attrs = {},
+    to?: TrackOptions & IdentifyOptions,
+  ): Promise<void> {
     await this.#init;
     if (this.#status === "denied" || this.#destroyed || this.#halted) return;
     if (this.#cfg.enabled === false) return; // remote kill switch: not even held
@@ -1323,10 +1354,20 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     );
   }
 
-  async identify(accountId: string, options?: SendOptions): Promise<void> {
+  /** Ties the install to an account. The options may carry the trait operators (EV-74). */
+  async identify(accountId: string, options?: IdentifyOptions): Promise<void> {
     if (accountId !== this.#accountId) await this.#deviceAccount(accountId);
     this.#accountId = accountId;
     await this.#track("identify", {}, options);
+  }
+
+  /**
+   * Sets traits on the person's profile (EV-74). A `null` value removes a trait; the options may
+   * carry the trait operators: `traits({ plan: "pro" }, { inc: { app_opens: 1 } })`. A trait is
+   * last-write-wins by when the event happened.
+   */
+  async traits(values: Attrs, options?: IdentifyOptions): Promise<void> {
+    await this.#track("traits", values, options);
   }
 
   /**
@@ -2254,7 +2295,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     if (Object.keys(c).length) this.#campaign = c;
   }
 
-  #make(eventName: string, attributes: Attrs, to?: TrackOptions): WireEvent {
+  #make(eventName: string, attributes: Attrs, to?: TrackOptions & IdentifyOptions): WireEvent {
     const pin = to?.schemaVersion ?? this.#o.schemaVersions?.[eventName];
     const now = this.#o.now?.() ?? Date.now();
     // context is a closed proto message on the edge: unknown keys reject the whole event
@@ -2290,6 +2331,11 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       context,
       ...((to?.groupId ?? this.#o.groupId) ? { groupId: to?.groupId ?? this.#o.groupId } : {}),
       attributes: { ...attributes, ...extra },
+      ...(to?.setOnce ? { $setOnce: to.setOnce } : {}),
+      ...(to?.inc ? { $inc: to.inc } : {}),
+      ...(to?.append ? { $append: to.append } : {}),
+      ...(to?.remove ? { $remove: to.remove } : {}),
+      ...(to?.unset ? { $unset: to.unset } : {}),
       provenance: { sdk: SDK_NAME, sdkVersion: SDK_VERSION },
       ...(traceparent ? { traceparent } : {}),
       // the revoke notice carries no actor
