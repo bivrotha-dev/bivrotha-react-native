@@ -604,6 +604,7 @@ export type RecommendReasonCode =
   | "back_in_stock"
   | "price_dropped"
   | "newest"
+  | "recently_updated"
   | "lookalike"
   | "pinned"
   | "candidate"
@@ -625,7 +626,8 @@ export type RecommendField =
   | "stock"
   | "owner"
   | "locale"
-  | "updatedAt";
+  | "updatedAt"
+  | "listedAt";
 
 /** Answered with every item whatever `fields` selects. */
 export type RecommendAlwaysField =
