@@ -135,7 +135,10 @@ await bv.setConsent({ analytics: false, personalization: false, advertising: fal
 
 The answer is written with `PUT /v1/consent/self` (public key) before the first batch and withdrawn with
 `DELETE /v1/consent/self`; only analytics, measurement, personalization and advertising can be granted
-from a device. Each event carries the purposes granted so far. `recordConsent: false` keeps the old
+from a device. Each event carries the purposes granted so far. Once the device has a stored answer, every later write (including the `DELETE` of a withdrawal)
+needs a visitor token: mint it on your server (`POST /v1/visitor-tokens`) and pass it as the
+`visitorToken` option (string or function); without it the edge answers `401 visitor_token_required`
+and the SDK reports a permanent 401. `recordConsent: false` keeps the old
 `consent.revoke` event. `setConsent("granted" | "denied")` still works.
 
 With `storedConsent: true`, `identify()` and `resume()` call `syncConsent()`, which applies the signed-in
