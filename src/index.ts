@@ -1,3 +1,10 @@
+import {
+  checkTimeoutMs,
+  type ReadMeta,
+  readMeta,
+  type ServerTiming,
+  timeoutQuery,
+} from "./deadline.js";
 import { APP_HEADER, appId as hostAppId } from "./app-id.js";
 import { APP_TOKEN_HEADER, type AppAttestor, AppTokens, isAppTokenRoute } from "./app-token.js";
 import { toWireBatch } from "./batch.js";
@@ -33,6 +40,7 @@ const SUBSCRIPTIONS_ROUTE = "/v1/subscriptions";
 // Zero-dependency mobile client. React Native supplies fetch; persistence is any
 // AsyncStorage-shaped object (see ./storage for the adapters); the queue layout is in ./queue.
 // App lifecycle, screens, deep links and push tokens live in ./lifecycle (pass RN modules in).
+export type { ReadMeta, ServerTiming } from "./deadline.js";
 export type ConsentStatus = "granted" | "denied" | "unknown";
 /** `status()`: `wrong_region` once the edge refused the property as pinned to another region. */
 export type ClientStatus = "ok" | "wrong_region";
@@ -717,6 +725,11 @@ export interface RecommendRequest {
    * named; `updatedAt` only when named. `RecommendAlwaysField` names are always returned.
    */
   fields?: Array<RecommendField | RecommendAlwaysField>;
+  /**
+   * Edge deadline in ms (20..3000). When the engine is slower the answer is the non-personal list
+   * with `fallback: "deadline"` and `personalized: false`. The app gives up 50 ms after it.
+   */
+  timeoutMs?: number;
 }
 
 /** The recommend response. Send `recId` with recommendation_shown / clicked / converted. */
@@ -727,6 +740,8 @@ export interface Recommendations {
   variant?: string;
   /** Why the list is not personal: no_subject, no_consent, cold_start, unknown_item, engine_unavailable, empty_catalog, or why the answer is not the slot's own ranking, for example `empty_scope` (the owner holds no items). */
   fallback?: "empty_scope" | (string & {});
+  /** The edge's own timing of this call, to subtract from your measured round trip. */
+  serverTiming?: ServerTiming;
   /** False when the list was built without the person's profile (no consent, or no signal). */
   personalized?: boolean;
   /** The request's scope, echoed. */
@@ -1950,7 +1965,16 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   }
 
   /** Profile features matching any glob (e.g. "affinity:*"); {} without personalization consent. */
-  async features(patterns: string[]): Promise<Record<string, number>> {
+  async features(
+    patterns: string[],
+    opts: {
+      /** Edge deadline in ms (20..3000): past it the map is empty and `onMeta` gets `fallback: "deadline"`. */
+      timeoutMs?: number;
+      /** Called with `fallback` and `serverTiming` of the answer; the map itself stays a plain map. */
+      onMeta?: (meta: ReadMeta) => void;
+    } = {},
+  ): Promise<Record<string, number>> {
+    checkTimeoutMs(opts.timeoutMs);
     if (!this.#canPersonalize()) return {};
     // Edge filters by repeated `keys` (exact or glob); the local match below is a safety net.
     const q = [
@@ -1959,10 +1983,10 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       ...patterns.map((p) => `keys=${encodeURIComponent(p)}`),
     ].join("&");
     let j: { features?: { key: string; value?: number }[] };
+    const meta: ReadMeta = {};
+    const path = `/v1/profiles/${encodeURIComponent(this.subjectId())}/features?${q}`;
     try {
-      j = (await this.#get(
-        `/v1/profiles/${encodeURIComponent(this.subjectId())}/features?${q}`,
-      )) as typeof j;
+      j = (await this.#get(path + timeoutQuery(opts.timeoutMs), opts.timeoutMs, meta)) as typeof j;
     } catch (e) {
       this.#report("features", e);
       throw e;
@@ -1971,6 +1995,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     // protojson omits zero-valued doubles
     for (const f of j.features ?? [])
       if (patterns.some((p) => globMatch(p, f.key))) out[f.key] = f.value ?? 0;
+    opts.onMeta?.(meta);
     return out;
   }
 
@@ -1980,6 +2005,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    * non-personally (trending, then popular).
    */
   async recommendations(q: RecommendRequest = {}): Promise<Recommendations> {
+    checkTimeoutMs(q.timeoutMs);
     await this.#init;
     if (this.#status !== "granted") {
       return { fallback: "no_consent", personalized: false, items: [] };
@@ -1993,17 +2019,25 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     let j: Omit<Recommendations, "items"> & { items?: (RawItem & Record<string, unknown>)[] };
     const mark = { "x-bivrotha-client": `react-native/${SDK_VERSION}` };
     const url = `${this.#base()}${ROUTES.recommend}?k=${encodeURIComponent(this.#o.propertyKey)}`;
-    // no subject: the answer is the same for everyone, so a GET the edge and the OS may cache (RC-78)
-    const query = body.subject === undefined ? recommendQuery(body) : undefined;
+    // no subject without a deadline: the answer is the same for everyone, so a GET the edge and the OS
+    // may cache (RC-78); with timeoutMs it is a POST (timeoutMs rides in the body)
+    const query = body.subject === undefined && q.timeoutMs === undefined ? recommendQuery(body) : undefined;
+    let serverTiming: ReadMeta["serverTiming"];
     try {
       const res = await (query === undefined
-        ? this.#fetch(url, {
-            method: "POST",
-            headers: { "content-type": "application/json", ...mark },
-            body: JSON.stringify(body),
-          })
+        ? this.#fetch(
+            url,
+            {
+              method: "POST",
+              headers: { "content-type": "application/json", ...mark },
+              body: JSON.stringify(body),
+            },
+            0,
+            q.timeoutMs,
+          )
         : this.#fetch(query ? `${url}&${query}` : url, { method: "GET", headers: mark }));
       if (!res.ok) return await failed(res, "recommend");
+      serverTiming = readMeta(res).serverTiming;
       j = (await res.json()) as typeof j;
     } catch (e) {
       this.#report("recommend", e);
@@ -2022,6 +2056,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     if (j.persisted) out.persisted = j.persisted;
     if (j.searchId) out.searchId = j.searchId;
     if (typeof j.total === "number") out.total = j.total;
+    if (serverTiming) out.serverTiming = serverTiming;
     return out;
   }
 
@@ -2040,9 +2075,18 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       scope?: "site" | "network" | "auto";
       outcomes?: string[];
       explain?: boolean;
+      /** Edge deadline in ms (20..3000): past it the answer is `{status: "deadline", fallback: "deadline"}`. */
+      timeoutMs?: number;
     } = {},
-  ): Promise<LookalikeResponse> {
-    return this.#postJson<LookalikeResponse>(ROUTES.lookalike, { ...o, context }, "lookalike");
+  ): Promise<LookalikeResponse & ReadMeta> {
+    const { timeoutMs, ...rest } = o;
+    checkTimeoutMs(timeoutMs);
+    return this.#postJson<LookalikeResponse & ReadMeta>(
+      ROUTES.lookalike,
+      { ...rest, context },
+      "lookalike",
+      timeoutMs,
+    );
   }
 
   /** Similarity to a seed (segment, audience, list, `best_customers`): `{ status, score, percentile }`. */
@@ -2057,18 +2101,25 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     return this.#postJson<LookalikeScoreResponse>(ROUTES.lookalikeScore, { seed, ...o }, "lookalikeScore");
   }
 
-  async #postJson<T>(route: string, fields: Record<string, unknown>, what: string): Promise<T> {
+  async #postJson<T>(
+    route: string,
+    fields: Record<string, unknown>,
+    what: string,
+    timeoutMs?: number,
+  ): Promise<T> {
     const body = Object.fromEntries(Object.entries(fields).filter(([, v]) => v != null));
+    const k = encodeURIComponent(this.#o.propertyKey);
     const res = await this.#fetch(
-      `${this.#base()}${route}?k=${encodeURIComponent(this.#o.propertyKey)}`,
+      `${this.#base()}${route}?k=${k}${timeoutQuery(timeoutMs)}`,
       {
         method: "POST",
         headers: { "content-type": "application/json", ...this.#visitorHeaders() },
         body: JSON.stringify(body),
       },
+      timeoutMs,
     );
     if (!res.ok) return failed(res, what);
-    return (await res.json()) as T;
+    return { ...((await res.json()) as Record<string, unknown>), ...readMeta(res) } as T;
   }
 
   /** Re-ranks candidate item ids for this user (`candidateIds` mode); [] without personalization. */
@@ -2089,8 +2140,11 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       explain?: boolean;
       /** "merged" (default), or "property": only what this property's own events built. */
       scope?: "merged" | "property";
+      /** Edge deadline in ms (20..3000): past it the answer is `{known: false, fallback: "deadline"}`. */
+      timeoutMs?: number;
     } = {},
-  ): Promise<Profile | null> {
+  ): Promise<(Profile & ReadMeta) | null> {
+    checkTimeoutMs(o.timeoutMs);
     if (!this.#canPersonalize()) return null;
     if (o.scope !== undefined && o.scope !== "merged" && o.scope !== "property")
       throw new RangeError('profile: scope is "merged" or "property"');
@@ -2099,9 +2153,11 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     if (o.keys?.length) q.push(`keys=${encodeURIComponent(o.keys.join(","))}`);
     if (o.explain) q.push("explain=1");
     if (o.scope) q.push(`scope=${o.scope}`);
-    return (await this.#get(
-      `/v1/profiles/${encodeURIComponent(this.subjectId())}?${q.join("&")}`,
-    )) as Profile;
+    const meta: ReadMeta = {};
+    const path = `/v1/profiles/${encodeURIComponent(this.subjectId())}?${q.join("&")}`;
+    const doc = (await this.#get(path + timeoutQuery(o.timeoutMs), o.timeoutMs, meta)) as Profile;
+    // at the deadline the edge answers {profile: null, fallback: "deadline"}: an unknown person, marked
+    return (meta.fallback ? { known: false, ...meta } : { ...doc, ...meta }) as Profile & ReadMeta;
   }
 
   /**
@@ -2219,11 +2275,15 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     return this.#accountId ?? this.#anon;
   }
 
-  async #get(path: string): Promise<unknown> {
-    const res = await this.#fetch(`${this.#base()}${path}`, {
-      headers: this.#visitorHeaders(),
-    });
+  async #get(path: string, timeoutMs?: number, meta?: ReadMeta): Promise<unknown> {
+    const res = await this.#fetch(
+      `${this.#base()}${path}`,
+      { headers: this.#visitorHeaders() },
+      0,
+      timeoutMs,
+    );
     if (!res.ok) return failed(res, path.split("?")[0] ?? path);
+    if (meta) Object.assign(meta, readMeta(res));
     return res.json();
   }
 
@@ -2250,15 +2310,22 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    * Every request goes through here. A visitor token the edge calls expired or revoked is
    * replaced once through onVisitorTokenExpired and the call retried.
    */
-  async #fetch(url: string, init: RequestInit = {}, attempt = 0): Promise<Response> {
+  async #fetch(
+    url: string,
+    init: RequestInit = {},
+    attempt = 0,
+    timeoutMs?: number,
+  ): Promise<Response> {
     const tokens = this.#appTokens;
-    if (!tokens || isAppTokenRoute(url)) return this.#fetchVisitor(url, init, attempt);
+    if (!tokens || isAppTokenRoute(url)) return this.#fetchVisitor(url, init, attempt, timeoutMs);
     const sent = await this.#withAppToken(init, await tokens.token());
-    const res = await this.#fetchVisitor(url, sent, attempt);
+    const res = await this.#fetchVisitor(url, sent, attempt, timeoutMs);
     if (!(await this.#appTokenRefused(res))) return res;
     tokens.drop(); // refused: expired, or issued for another app; ask for a new one, once
     const fresh = await tokens.token();
-    return fresh ? this.#fetchVisitor(url, await this.#withAppToken(init, fresh), attempt) : res;
+    return fresh
+      ? this.#fetchVisitor(url, await this.#withAppToken(init, fresh), attempt, timeoutMs)
+      : res;
   }
 
   #withAppToken(init: RequestInit, token: string | undefined): RequestInit {
@@ -2286,8 +2353,13 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   }
 
   /** A request with the visitor token handling: one that the edge calls expired is replaced once. */
-  async #fetchVisitor(url: string, init: RequestInit = {}, attempt = 0): Promise<Response> {
-    const res = await this.#send(url, init, attempt);
+  async #fetchVisitor(
+    url: string,
+    init: RequestInit = {},
+    attempt = 0,
+    timeoutMs?: number,
+  ): Promise<Response> {
+    const res = await this.#send(url, init, attempt, timeoutMs);
     const headers = init.headers as Record<string, string> | undefined;
     const old = headers?.["X-Bivrotha-Visitor"];
     if (res.status !== 403 || !old || !this.#o.onVisitorTokenExpired) return res;
@@ -2307,16 +2379,30 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     }
     if (!fresh || fresh === old) return res;
     this.#visitorToken = fresh;
-    return this.#send(url, { ...init, headers: { ...headers, "X-Bivrotha-Visitor": fresh } }, attempt);
+    return this.#send(
+      url,
+      { ...init, headers: { ...headers, "X-Bivrotha-Visitor": fresh } },
+      attempt,
+      timeoutMs,
+    );
   }
 
   /**
    * One request: aborted after requestTimeoutMs, stamped with a request id (`X-Request-Id`) and
    * reported to onRequest / onResponse. `attempt` is 0 for a first try.
    */
-  async #send(url: string, init: RequestInit = {}, attempt = 0): Promise<Response> {
+  async #send(
+    url: string,
+    init: RequestInit = {},
+    attempt = 0,
+    timeoutMs?: number,
+  ): Promise<Response> {
     const ctl = new AbortController();
-    const t = setTimeout(() => ctl.abort(), this.#o.requestTimeoutMs ?? 10_000);
+    // a call with its own `timeoutMs` is aborted 50 ms after it (the edge answers its deadline fallback inside that)
+    const t = setTimeout(
+      () => ctl.abort(),
+      timeoutMs === undefined ? (this.#o.requestTimeoutMs ?? 10_000) : timeoutMs + 50,
+    );
     let id: string;
     try {
       id = (this.#o.requestId ?? uuidv7)();
