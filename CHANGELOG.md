@@ -6,6 +6,11 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- `bootstrap: { flags }` option, `flagSync(key, opts)` and `flagsReady()` (DX-25): a rule set or a
+  `{ key: variant }` map from the server answers the first read with no request; the rule set is
+  evaluated locally with one `$exposure`. Fails closed without personalization consent. New type
+  `FlagsDocument`.
+
 - `routeTemplate(segments)` and `segmentScreenTracker(client)`: Expo Router screens by route template.
   A resolved-looking screen name is marked `screen_unresolved` and warned about in `__DEV__`.
 - Remote `features` switches (`lifecycle`, `deepLinks`, `screens`, `pushToken`, `flags`,
