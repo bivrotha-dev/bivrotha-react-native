@@ -674,16 +674,29 @@ function retryAfterMs(res: Response, now: number): number {
  * Flags, profile features and recommendations additionally need the personalization
  * purpose (setPersonalization(true)); without it they fail closed with no network call.
  */
-/** A non-2xx edge answer. `code` is the body's `error` (server_only, visitor_token_invalid, network_not_enabled, ...). */
+/**
+ * A non-2xx edge answer. `code` is the body's `error` (server_only, visitor_token_invalid,
+ * network_not_enabled, ...); `retryable` and `retryAfter` are the body's own answer (DX-81).
+ */
 export class BivrothaError extends Error {
+  /** Whether the same request can succeed later: the body's `retryable`, else true for 408, 429, 5xx. */
+  readonly retryable: boolean;
+  /** Seconds to wait before a retry: the body's `retryAfter`, else the Retry-After header. */
+  readonly retryAfter?: number;
   constructor(
     message: string,
     readonly status: number,
     readonly code?: string,
     readonly body?: unknown,
+    waitSeconds = 0,
   ) {
     super(message);
     this.name = "BivrothaError";
+    const b = body as { retryable?: unknown; retryAfter?: unknown } | undefined;
+    const bodyRetryable = typeof b?.retryable === "boolean" ? b.retryable : undefined;
+    this.retryable = bodyRetryable ?? (status === 408 || status === 429 || status >= 500);
+    const wait = [b?.retryAfter, waitSeconds].find((n) => typeof n === "number" && n > 0);
+    if (wait !== undefined) this.retryAfter = wait as number;
   }
 }
 
@@ -695,6 +708,7 @@ async function toError(res: Response, what: string): Promise<BivrothaError> {
     res.status,
     typeof code === "string" ? code : undefined,
     body,
+    retryAfterMs(res, Date.now()) / 1000,
   );
 }
 
@@ -1141,7 +1155,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   /**
    * Sends the queue, one stored chunk per request; at-least-once, eventId dedupes. A caller during
    * a send waits for it, then sends what was queued since. Nothing is sent while offline
-   * (setOnline(false)). A 408, 429 or 5xx is retried with backoff; see `retry`.
+   * (setOnline(false)). An answer whose body says `retryable` (else a 408, 429 or 5xx) is retried with
+   * backoff, at least `retryAfter` seconds later; see `retry`.
    */
   async flush(): Promise<void> {
     await this.#init;
@@ -1194,11 +1209,11 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
         await done();
         continue;
       }
-      const permanent =
-        res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429;
-      if (permanent) {
-        // never accepted however often it is sent: dropped, and said so
-        this.#report("send", await toError(res, "batch rejected"), batch.events.length);
+      const rejected = await toError(res, "batch rejected");
+      if (res.status >= 400 && !rejected.retryable) {
+        // never accepted however often it is sent (the body says so; else a 4xx other than
+        // 408/429): dropped, and said so
+        this.#report("send", rejected, batch.events.length);
         await done();
         continue;
       }
@@ -1213,7 +1228,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
         continue;
       }
       this.#log.info(`send failed (status ${res.status}), will retry`);
-      this.#backoff(retryAfterMs(res, Date.now()));
+      this.#backoff((rejected.retryAfter ?? 0) * 1000);
       return;
     }
   }
