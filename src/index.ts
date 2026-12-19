@@ -54,11 +54,19 @@ export type FlagValue<K extends FlagKey> = ValueOf<RegisteredFlags[K]>;
 export type EventMap = Record<string, Attrs>;
 /** Loose map used when no event map is given: any name, any attributes. */
 export type AnyEvents = Record<string, Attrs>;
+/** Per-call options of `track`. */
+export interface TrackOptions {
+  /**
+   * Major version of your registered schema for this event to validate against (EV-56). Omit or 0:
+   * the latest active version. Overrides `Options.schemaVersions` for this call.
+   */
+  schemaVersion?: number;
+}
 /** Arguments of `track` checked against the event map; attributes are optional when all fields are. */
 export type TrackArgs<E extends EventMap> = {
   [K in keyof E & string]: Partial<E[K]> extends E[K]
-    ? [name: K, attrs?: E[K]]
-    : [name: K, attrs: E[K]];
+    ? [name: K, attrs?: E[K], options?: TrackOptions]
+    : [name: K, attrs: E[K], options?: TrackOptions];
 }[keyof E & string];
 
 export type LogLevel = "silent" | "error" | "warn" | "info" | "debug";
@@ -94,6 +102,12 @@ export interface SdkError {
 
 export interface Options {
   propertyKey: string;
+  /**
+   * Schema major each event is validated against, e.g. `{ purchase: 2 }` (EV-56): pin an app
+   * version to the schema it was built for. Events not listed, and 0, use the latest active
+   * version; the field is then left off the event.
+   */
+  schemaVersions?: { readonly [event: string]: number };
   /**
    * Visitor token (PRO-6) your server minted for this app's anonymous id (POST /v1/visitor-tokens);
    * sent as X-Bivrotha-Visitor on profile, preference and feature reads. See setVisitorToken().
@@ -156,7 +170,8 @@ export interface Options {
 export interface WireEvent {
   eventId: string;
   eventName: string;
-  schemaVersion: number;
+  /** Left off unless pinned (`Options.schemaVersions` or the `track` option). */
+  schemaVersion?: number;
   occurredAt: string;
   subject: { propertyIdScoped: string; accountId?: string };
   purposes: string[];
@@ -679,14 +694,14 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    * checked at compile time. A partial batch is sent `flushIntervalMs` after its first event.
    */
   async track(...args: TrackArgs<E>): Promise<void> {
-    const [name, attrs] = args as unknown as [string, Attrs?];
-    await this.#track(name, attrs ?? {});
+    const [name, attrs, options] = args as unknown as [string, Attrs?, TrackOptions?];
+    await this.#track(name, attrs ?? {}, options?.schemaVersion);
   }
 
-  async #track(name: string, attrs: Attrs = {}): Promise<void> {
+  async #track(name: string, attrs: Attrs = {}, pinned?: number): Promise<void> {
     if (this.#status === "denied" || this.#destroyed) return;
     if (this.#cfg.enabled === false) return; // remote kill switch: not even held
-    const made = this.#make(name, attrs);
+    const made = this.#make(name, attrs, pinned);
     if (!this.#fits(made)) return;
     const max = this.#o.maxQueue ?? 500;
     if (this.#status === "unknown") {
@@ -1319,7 +1334,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     return this.#session.id;
   }
 
-  #make(eventName: string, attributes: Attrs): WireEvent {
+  #make(eventName: string, attributes: Attrs, pinned?: number): WireEvent {
+    const pin = pinned ?? this.#o.schemaVersions?.[eventName];
     const now = this.#o.now?.() ?? Date.now();
     // context is a closed proto message on the edge: unknown keys reject the whole event
     const context: WireEvent["context"] = {};
@@ -1336,7 +1352,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     return {
       eventId: uuidv7(now),
       eventName,
-      schemaVersion: 1,
+      ...(pin !== undefined && Number.isInteger(pin) && pin > 0 ? { schemaVersion: pin } : {}),
       occurredAt: new Date(now).toISOString(),
       subject: this.#accountId
         ? { propertyIdScoped: this.#anon, accountId: this.#accountId }

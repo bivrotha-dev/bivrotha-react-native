@@ -177,7 +177,7 @@ type RuleVector = {
   expect: { name: string; attributes: Record<string, unknown> }[];
 };
 const shared = whole.mobile as unknown as {
-  invariants: { eventId: string; purpose: string; schemaVersion: number };
+  invariants: { eventId: string; purpose: string; schemaVersion: number | null };
   bucket: { salt: string; flag: string; subject: string; value: string }[];
   rules: RuleVector[];
   cases: {
@@ -256,7 +256,8 @@ it.each(runnable)("conformance: $name", async ({ steps, expect: want }) => {
   for (const e of sent.flatMap((x) => x.events)) {
     expect(e.eventId).toMatch(new RegExp(inv.eventId));
     expect(e.purposes).toContain(inv.purpose);
-    expect(e.schemaVersion).toBe(inv.schemaVersion);
+    // null: the field is left off unless the app pins a version (EV-56)
+    expect(e.schemaVersion ?? null).toBe(inv.schemaVersion);
   }
 });
 
