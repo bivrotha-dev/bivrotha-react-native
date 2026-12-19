@@ -529,6 +529,62 @@ describe("scheduled flush and retry", () => {
     c.destroy();
   });
 
+  it("drops at once an answer whose body says retryable false, even a 500 (DX-81)", async () => {
+    vi.useFakeTimers();
+    const s = mem();
+    let n = 0;
+    const errors: SdkError[] = [];
+    const c = new Bivrotha({
+      propertyKey: "pk",
+      storage: s,
+      logger: quiet,
+      onError: (e) => errors.push(e),
+      fetch: async (u) => {
+        if (isConfig(u)) return new Response("{}");
+        n++;
+        return new Response(JSON.stringify({ error: "internal", retryable: false }), {
+          status: 500,
+        });
+      },
+    });
+    await c.setConsent("granted");
+    await c.track("a");
+    await c.flush();
+    expect(n).toBe(1);
+    expect(errors[0]).toMatchObject({ kind: "send", events: 1, status: 500 });
+    expect(queued(s.m)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(n).toBe(1);
+    c.destroy();
+  });
+
+  it("waits the body's retryAfter, which beats a shorter Retry-After header (DX-81)", async () => {
+    vi.useFakeTimers();
+    let n = 0;
+    const c = new Bivrotha({
+      propertyKey: "pk",
+      storage: mem(),
+      logger: quiet,
+      retry: { maxRetries: 0, baseDelayMs: 10, maxDelayMs: 100 },
+      fetch: async (u) => {
+        if (isConfig(u)) return new Response("{}");
+        n++;
+        return new Response(
+          JSON.stringify({ error: "rate_limited", retryable: true, retryAfter: 20 }),
+          { status: 429, headers: { "retry-after": "2" } },
+        );
+      },
+    });
+    await c.setConsent("granted");
+    await c.track("a");
+    await c.flush();
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect(n).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(n).toBe(2);
+    c.destroy();
+  });
+
   it("aborts a request after requestTimeoutMs and keeps the batch", async () => {
     vi.useFakeTimers();
     const s = mem();
