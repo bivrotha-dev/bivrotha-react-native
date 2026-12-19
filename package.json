@@ -23,6 +23,12 @@
       "require": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./aspects/*": {
+      "types": "./dist/aspects/*.d.ts",
+      "import": "./dist/esm/aspects/*.js",
+      "require": "./dist/aspects/*.js",
+      "default": "./dist/aspects/*.js"
+    },
     "./app.plugin.js": "./app.plugin.js",
     "./package.json": "./package.json"
   },
