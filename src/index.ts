@@ -720,13 +720,6 @@ function retryAfterMs(res: Response, now: number): number {
   return ms > 0 ? ms : 0;
 }
 
-/**
- * Consent starts "unknown": events wait in memory only, nothing touches disk or network.
- * "denied" drops events; "granted" persists the queue to storage and sends batches.
- * Pass the ATT / Play consent result straight to setConsent.
- * Flags, profile features and recommendations additionally need the personalization
- * purpose (setPersonalization(true)); without it they fail closed with no network call.
- */
 /** The next step an error names (DX-91): a CLI command, the call that fixes it, the docs page. */
 export interface Fix {
   cli?: string;
@@ -734,6 +727,13 @@ export interface Fix {
   docs: string;
 }
 
+/**
+ * Consent starts "unknown": events wait in memory only, nothing touches disk or network.
+ * "denied" drops events; "granted" persists the queue to storage and sends batches.
+ * Pass the ATT / Play consent result straight to setConsent.
+ * Flags, profile features and recommendations additionally need the personalization
+ * purpose (setPersonalization(true)); without it they fail closed with no network call.
+ */
 /**
  * A non-2xx edge answer. `code` is the body's `error` (server_only, visitor_token_invalid,
  * network_not_enabled, ...); `retryable` and `retryAfter` are the body's own answer (DX-81) and
