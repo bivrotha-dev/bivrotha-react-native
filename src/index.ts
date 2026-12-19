@@ -9,6 +9,7 @@ import {
   versionKilled,
 } from "./rules";
 import type { Storage } from "./storage";
+import { eventTraceparent } from "./trace";
 
 // Zero-dependency mobile client. React Native supplies fetch; persistence is any
 // AsyncStorage-shaped object (see ./storage for the adapters); the queue layout is in ./queue.
@@ -151,6 +152,12 @@ export interface Options {
    * `maxAccountsPerDevice` in GET /v1/sdk-config wins.
    */
   maxAccountsPerDevice?: number;
+  /**
+   * Returns the W3C `traceparent` (`00-<trace id>-<parent id>-<flags>`) to attach to the event
+   * being tracked, for example from your tracer's active span, or undefined for none. Called once
+   * per event. An invalid value is not sent.
+   */
+  traceparent?: () => string | undefined;
 }
 
 export interface WireEvent {
@@ -163,6 +170,8 @@ export interface WireEvent {
   context: { locale?: string; timezone?: string };
   attributes: Attrs;
   provenance: { sdk: string; sdkVersion: string };
+  /** W3C trace context of the request the event happened in; kept beside the receipt, not in the event. */
+  traceparent?: string;
 }
 
 export type FlagValueType = "string" | "boolean" | "number" | "json";
@@ -1333,6 +1342,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       if (this.#groupId !== undefined && !("$group_id" in attributes))
         extra.$group_id = this.#groupId;
     }
+    const traceparent = eventTraceparent(this.#o);
     return {
       eventId: uuidv7(now),
       eventName,
@@ -1346,6 +1356,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       context,
       attributes: { ...attributes, ...extra },
       provenance: { sdk: "bivrotha-react-native", sdkVersion: SDK_VERSION },
+      ...(traceparent ? { traceparent } : {}),
     };
   }
 }
