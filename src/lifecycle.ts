@@ -68,14 +68,20 @@ export function attributionFromUrl(url: string): Attrs {
   return out;
 }
 
-/** Records the device push token so journeys can reach this install; sent only after consent. */
-export function setPushToken(
+/**
+ * Records the device push token so journeys can reach this install; sent only after consent. The
+ * install is also marked reachable by push (trait `contact.push_token_present`, which an audience's
+ * `reachable` push rule reads): `null` clears it, for a user who switched notifications off or a
+ * token that was revoked.
+ */
+export async function setPushToken(
   client: ClientLike,
-  token: string,
+  token: string | null,
   provider: "apns" | "fcm" | "expo",
 ): Promise<void> {
-  if (!on(client, "pushToken")) return Promise.resolve(); // switched off in the remote config
-  return client.track("$push_token", { provider, token });
+  if (!on(client, "pushToken")) return; // switched off in the remote config
+  if (token) await client.track("$push_token", { provider, token });
+  await client.track("identify", { "contact.push_token_present": token !== null && token !== "" });
 }
 
 /** A feature is on unless the remote config switched it off (or the client cannot say). */

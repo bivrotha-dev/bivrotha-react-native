@@ -337,6 +337,7 @@ describe("lifecycle", () => {
       { screen: "Home" },
       { screen: "Cart", from: "Home" },
       { provider: "fcm", token: "tok" },
+      { "contact.push_token_present": true },
     ]);
   });
 });
