@@ -232,12 +232,35 @@ describe("personalization surface", () => {
       strategy: "trending",
       items: [{ id: "x", score: 3, reason: { code: "trending" }, fields: { title: "Shoe" } }],
     });
-    expect(e.calls.at(-1)?.body).toEqual({
+    // no subject: the answer is the same for everyone, so it is a GET with a query (RC-78)
+    const last = e.calls.at(-1);
+    expect(last?.method).toBe("GET");
+    expect(last?.body).toBeUndefined();
+    expect(Object.fromEntries(new URL(last?.url ?? "").searchParams)).toEqual({
+      k: "pk",
       catalog: "shop",
       strategy: "similar",
       itemId: "s1",
-      limit: 4,
+      limit: "4",
     });
+  });
+
+  it("recommendations is a POST with a subject or options a query cannot carry, and names its client", async () => {
+    const seen: { method?: string | undefined; client?: string | undefined }[] = [];
+    const f: typeof fetch = async (_u, init) => {
+      const h = init?.headers as Record<string, string> | undefined;
+      seen.push({ method: init?.method, client: h?.["x-bivrotha-client"] });
+      return new Response("{}");
+    };
+    const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: f, endpoint: "https://e" });
+    await c.setConsent("granted");
+    await c.recommendations({ slot: "home" });
+    await c.recommendations({ seenIds: ["a"] });
+    await c.recommendations({ filters: { attributes: { color: "red" } } });
+    await c.setPersonalization(true);
+    await c.recommendations({ slot: "home" });
+    expect(seen.map((x) => x.method)).toEqual(["GET", "POST", "POST", "POST"]);
+    for (const x of seen) expect(x.client).toMatch(/^react-native\/\d/);
   });
 
   it("personalization survives restart and is purged on revoke", async () => {

@@ -541,6 +541,37 @@ it.each((whole as unknown as { recommend: { cases: LookalikeCase[] } }).recommen
   },
 );
 
+// RC-78: no subject and options a query can carry is GET /v1/recommend; anything else stays a POST.
+it.each(
+  (whole as unknown as { recommendGet: { cases: LookalikeCase[] } }).recommendGet.cases,
+)("conformance recommendGet: $name", async (c) => {
+  const seen: unknown[] = [];
+  const f: typeof fetch = async (u, init) => {
+    const url = new URL(String(u));
+    url.searchParams.delete("k");
+    seen.push({
+      method: init?.method,
+      path: url.pathname,
+      ...(init?.body === undefined ? {} : { body: JSON.parse(String(init.body)) }),
+      ...(url.search ? { query: Object.fromEntries(url.searchParams) } : {}),
+    });
+    return new Response(JSON.stringify(c.response ?? {}));
+  };
+  const bv = new Bivrotha({
+    propertyKey: "pk",
+    storage: mem(),
+    fetch: f,
+    endpoint: "https://e",
+    remoteConfig: false,
+  });
+  await bv.setConsent("granted");
+  const r = await bv.recommendations(c.call.body as never);
+  const want = c.result as { items: { id: string }[] } & Record<string, unknown>;
+  expect(r.recId).toBe(want.recId);
+  expect(r.items.map((i) => i.id)).toEqual(want.items.map((i) => i.id));
+  expect(seen).toEqual([c.request]);
+});
+
 // ---- DX-45: scheduled flush, backoff retry, request timeout, connectivity ----
 
 describe("scheduled flush and retry", () => {

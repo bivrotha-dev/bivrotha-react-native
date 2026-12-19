@@ -9,6 +9,7 @@ import type {
   Profile,
 } from "./edge-types.gen.js";
 import { type Batch, byteLength, Queue } from "./queue.js";
+import { recommendQuery } from "./recommend-query.js";
 import { REGIONS, ROUTES } from "./routes.gen.js";
 import {
   globMatch,
@@ -1916,15 +1917,18 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     if (this.#personalization) body.subject = this.subjectId();
     for (const k of Object.keys(body)) if (body[k] === undefined) delete body[k];
     let j: Omit<Recommendations, "items"> & { items?: (RawItem & Record<string, unknown>)[] };
+    const mark = { "x-bivrotha-client": `react-native/${SDK_VERSION}` };
+    const url = `${this.#base()}${ROUTES.recommend}?k=${encodeURIComponent(this.#o.propertyKey)}`;
+    // no subject: the answer is the same for everyone, so a GET the edge and the OS may cache (RC-78)
+    const query = body.subject === undefined ? recommendQuery(body) : undefined;
     try {
-      const res = await this.#fetch(
-        `${this.#base()}${ROUTES.recommend}?k=${encodeURIComponent(this.#o.propertyKey)}`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(body),
-        },
-      );
+      const res = await (query === undefined
+        ? this.#fetch(url, {
+            method: "POST",
+            headers: { "content-type": "application/json", ...mark },
+            body: JSON.stringify(body),
+          })
+        : this.#fetch(query ? `${url}&${query}` : url, { method: "GET", headers: mark }));
       if (!res.ok) return await failed(res, "recommend");
       j = (await res.json()) as typeof j;
     } catch (e) {
