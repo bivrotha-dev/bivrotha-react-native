@@ -5,6 +5,7 @@
     "outDir": "dist",
     "rootDir": "src",
     "declaration": true,
+    "inlineSources": true,
     "sourceMap": true,
     "module": "CommonJS",
     "moduleResolution": "Bundler",

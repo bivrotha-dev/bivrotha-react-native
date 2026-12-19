@@ -11,6 +11,10 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
   attributes) and `variant` / `value` (flag keys, variants, value types) with no type parameter.
   New types `Register`, `RegisteredEvents`, `RegisteredFlags`, `EventMap`, `FlagKey`,
   `FlagVariant`, `FlagValue`, `TrackArgs`. Without the file any name compiles, as before.
+- An ES module build (`dist/esm`) next to the CommonJS one: `exports` gains `import` and `require`
+  conditions and the package a `module` field. Metro keeps resolving the CommonJS file, so apps do
+  not change; Node ESM (`import("@bivrotha/react-native")`) and bundlers can now take the ES build.
+- Source maps (with sources) for both builds.
 
 ## [0.5.0] - 2026-12-19
 

@@ -1,5 +1,5 @@
-import { type Batch, byteLength, Queue } from "./queue";
-import { ROUTES } from "./routes.gen";
+import { type Batch, byteLength, Queue } from "./queue.js";
+import { ROUTES } from "./routes.gen.js";
 import {
   globMatch,
   parseConfig,
@@ -7,8 +7,8 @@ import {
   redact,
   rejectReason,
   versionKilled,
-} from "./rules";
-import type { Storage } from "./storage";
+} from "./rules.js";
+import type { Storage } from "./storage.js";
 
 // Zero-dependency mobile client. React Native supplies fetch; persistence is any
 // AsyncStorage-shaped object (see ./storage for the adapters); the queue layout is in ./queue.
@@ -1350,9 +1350,9 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   }
 }
 
-export type { AppStateLike, ClientLike, LinkingLike, NetInfoLike } from "./lifecycle";
-export { attachLifecycle, attributionFromUrl, screenTracker, setPushToken } from "./lifecycle";
-export type { RemoteConfig } from "./rules";
-export { globMatch, parseConfig, redact, rejectReason, unit, versionKilled } from "./rules";
-export type { KeyValueLike, SqlDatabaseLike, Storage } from "./storage";
-export { mmkvStorage, sqliteStorage } from "./storage";
+export type { AppStateLike, ClientLike, LinkingLike, NetInfoLike } from "./lifecycle.js";
+export { attachLifecycle, attributionFromUrl, screenTracker, setPushToken } from "./lifecycle.js";
+export type { RemoteConfig } from "./rules.js";
+export { globMatch, parseConfig, redact, rejectReason, unit, versionKilled } from "./rules.js";
+export type { KeyValueLike, SqlDatabaseLike, Storage } from "./storage.js";
+export { mmkvStorage, sqliteStorage } from "./storage.js";

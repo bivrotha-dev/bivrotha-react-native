@@ -12,6 +12,8 @@ recommendations.
 npm install @bivrotha/react-native @react-native-async-storage/async-storage
 ```
 
+Formats: CommonJS (`dist`, what Metro and `require()` use) and ESM (`dist/esm`, for `import` and bundlers); source maps ship with both.
+
 Expo: add the config plugin to `app.json`. It merges the App Store privacy manifest entries for the
 data this SDK sends and exposes your key as `Constants.expoConfig.extra.bivrotha`.
 
