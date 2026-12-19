@@ -6,6 +6,7 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- `recommendations()` sends `GET /v1/recommend` when it sends no subject (personalization off) and every option fits a query; anything else stays a `POST`. Every recommend call sends `X-Bivrotha-Client: react-native/<version>`. Exports `recommendQuery`.
 - `routeTemplate(segments)` and `segmentScreenTracker(client)`: Expo Router screens by route template.
   A resolved-looking screen name is marked `screen_unresolved` and warned about in `__DEV__`.
 - Remote `features` switches (`lifecycle`, `deepLinks`, `screens`, `pushToken`, `flags`,
