@@ -9,6 +9,10 @@ export interface ClientLike {
   flush(): Promise<void>;
   resume(): Promise<void>;
   setOnline(online: boolean): void;
+  /** Sent on events as `context.network.type`. */
+  setNetworkType?(type: string | null | undefined): void;
+  /** Sent on the session's events as `context.campaign`. */
+  setCampaign?(attrs: Attrs): void;
 }
 
 export interface AppStateLike {
@@ -24,7 +28,12 @@ export interface LinkingLike {
 /** A connectivity module: calls back on every change and returns its unsubscribe function. */
 export interface NetInfoLike {
   addEventListener(
-    fn: (s: { isConnected: boolean | null; isInternetReachable?: boolean | null }) => void,
+    fn: (s: {
+      isConnected: boolean | null;
+      isInternetReachable?: boolean | null;
+      /** "wifi", "cellular", "ethernet", "none", "unknown" ... */
+      type?: string;
+    }) => void,
   ): () => void;
 }
 
@@ -94,16 +103,20 @@ export function attachLifecycle(
   ];
   if (rn.Linking) {
     const opened = (url: string | null) => {
-      if (url) void client.track("deep_link_opened", attributionFromUrl(url));
+      if (!url) return;
+      const attrs = attributionFromUrl(url);
+      client.setCampaign?.(attrs); // before the event, so it carries the campaign it reports
+      void client.track("deep_link_opened", attrs);
     };
     rn.Linking.getInitialURL().then(opened, () => {});
     subs.push(rn.Linking.addEventListener("url", (e) => opened(e.url)));
   }
   if (rn.NetInfo) {
     // null = not known yet: treated as online, the send itself finds out
-    const remove = rn.NetInfo.addEventListener((s) =>
-      client.setOnline(s.isConnected !== false && s.isInternetReachable !== false),
-    );
+    const remove = rn.NetInfo.addEventListener((s) => {
+      client.setNetworkType?.(s.type);
+      client.setOnline(s.isConnected !== false && s.isInternetReachable !== false);
+    });
     subs.push({ remove });
   }
   return () => {

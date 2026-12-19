@@ -92,6 +92,28 @@ export interface SdkError {
   code?: string;
 }
 
+/** What the host app's native modules know about the app and the device. */
+export interface HostInfo {
+  /** `Platform.OS`: "ios" or "android" (another value sends surface "other"). */
+  os: string;
+  /** `Platform.Version`, as text. */
+  osVersion?: string;
+  /** Device model, for example "iPhone17,2". */
+  deviceModel?: string;
+  /** "tablet" when the host reports a tablet (`Platform.isPad`, a device-info module); else mobile. */
+  isTablet?: boolean;
+  /** App display name, version, build number and bundle or package id. */
+  appName?: string;
+  appVersion?: string;
+  appBuild?: string;
+  appNamespace?: string;
+  /** Where the install came from, for example "store" or "sideload". */
+  installSource?: string;
+}
+
+/** The connection type of the typed context (`context.network.type`). */
+export type NetworkType = "wifi" | "cellular" | "ethernet" | "offline" | "other";
+
 export interface Options {
   propertyKey: string;
   /**
@@ -124,8 +146,23 @@ export interface Options {
   requestTimeoutMs?: number;
   /** 0..1 share of installs whose events are sent (sticky per anonymous id). Default 1. */
   sampleRate?: number;
-  /** Inactivity after which events get a new `$session_id`. Default 30 min. */
+  /**
+   * Inactivity after which events get a new `context.sessionId`. Default 30 min. The property's
+   * `sessionTimeoutSeconds` (event policy, served in the remote config) overrides it, so the app
+   * rolls its ids on the rule the engine counts sessions by (EV-22).
+   */
   sessionTimeoutMs?: number;
+  /**
+   * Hand in the host app's own session id (an app shell's, a replay tool's). The SDK then makes
+   * none, rolls none and sends the id as `context.sessionId`.
+   */
+  sessionId?: () => string;
+  /**
+   * What the host app's native constants module says about the app and the device (EV-21), read
+   * from `Platform`, a package-info module or the Expo constants. Every member is optional; what
+   * is given is sent as `context.app`, `os`, `device` and `surface`.
+   */
+  host?: HostInfo;
   /** true = "debug". Default "warn" (errors and warnings only). */
   debug?: boolean | LogLevel;
   /** Custom logger; default console. */
@@ -160,7 +197,24 @@ export interface WireEvent {
   occurredAt: string;
   subject: { propertyIdScoped: string; accountId?: string };
   purposes: string[];
-  context: { locale?: string; timezone?: string };
+  context: {
+    locale?: string;
+    timezone?: string;
+    surface?: "ios" | "android" | "other";
+    sessionId?: string;
+    app?: {
+      name?: string;
+      version?: string;
+      build?: string;
+      namespace?: string;
+      installSource?: string;
+    };
+    os?: { name?: string; version?: string };
+    device?: { model?: string; type?: "mobile" | "tablet" };
+    screen?: { name: string };
+    campaign?: { source?: string; medium?: string; name?: string; term?: string; content?: string };
+    network?: { type: NetworkType };
+  };
   attributes: Attrs;
   provenance: { sdk: string; sdkVersion: string };
 }
@@ -561,6 +615,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   #online = true;
   #destroyed = false;
   #session = { id: "", at: 0 };
+  #networkType: NetworkType | undefined;
+  #campaign: NonNullable<WireEvent["context"]["campaign"]> | undefined;
 
   constructor(o: Options) {
     this.#o = o;
@@ -840,6 +896,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     this.#flags = undefined;
     this.#exposed.clear();
     this.#session = { id: "", at: 0 };
+    this.#campaign = undefined;
     this.#disarm();
     this.#attempt = 0;
     this.#failures = 0;
@@ -885,10 +942,13 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   #schedule(ms: number): void {
     if (this.#timer !== undefined || this.#destroyed || !this.#online) return;
     // setTimeout takes a signed 32-bit delay; a longer one would fire at once
-    this.#timer = setTimeout(() => {
-      this.#timer = undefined;
-      this.#flushSoon();
-    }, Math.min(ms, 2_147_483_647));
+    this.#timer = setTimeout(
+      () => {
+        this.#timer = undefined;
+        this.#flushSoon();
+      },
+      Math.min(ms, 2_147_483_647),
+    );
   }
 
   /** Arms the partial-batch timer: flushIntervalMs after the first unsent event. */
@@ -1311,12 +1371,48 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     }
   }
 
-  /** The session id events carry: a new one after sessionTimeoutMs without an event. */
+  /**
+   * The session id events carry: the host app's own when `sessionId` is given, else a new one after
+   * the property's timeout (remote config) or `sessionTimeoutMs` without an event.
+   */
   #sessionId(now: number): string {
-    if (now - this.#session.at > (this.#o.sessionTimeoutMs ?? 30 * 60_000))
+    if (this.#o.sessionId) return this.#o.sessionId();
+    const timeout = this.#cfg.sessionTimeoutSeconds
+      ? this.#cfg.sessionTimeoutSeconds * 1000
+      : (this.#o.sessionTimeoutMs ?? 30 * 60_000);
+    if (now - this.#session.at > timeout) {
       this.#session = { id: uuidv7(now), at: now };
+      this.#campaign = undefined;
+    }
     this.#session.at = now;
     return this.#session.id;
+  }
+
+  /** The connection type events carry as `context.network.type` (NetInfo's `type`, mapped). */
+  setNetworkType(type: string | null | undefined): void {
+    this.#networkType = networkTypeOf(type);
+  }
+
+  /**
+   * The campaign of a deep link or install referrer (the utm_* of `attributionFromUrl`), sent as
+   * `context.campaign` on the events of the session. A later link replaces it.
+   */
+  setCampaign(attrs: Attrs): void {
+    const field = (k: string) =>
+      typeof attrs[k] === "string" ? String(attrs[k]).slice(0, 128) : "";
+    const c: NonNullable<WireEvent["context"]["campaign"]> = {};
+    const map = {
+      source: "utm_source",
+      medium: "utm_medium",
+      name: "utm_campaign",
+      term: "utm_term",
+      content: "utm_content",
+    } as const;
+    for (const [to, from] of Object.entries(map) as [keyof typeof map, string][]) {
+      const v = field(from);
+      if (v) c[to] = v;
+    }
+    if (Object.keys(c).length) this.#campaign = c;
   }
 
   #make(eventName: string, attributes: Attrs): WireEvent {
@@ -1326,10 +1422,17 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     if (this.#o.locale) context.locale = this.#o.locale;
     const tz = Intl.DateTimeFormat?.().resolvedOptions?.().timeZone;
     if (tz) context.timezone = tz;
+    Object.assign(context, hostContext(this.#o.host));
+    if (this.#networkType) context.network = { type: this.#networkType };
     // the revoke notice carries no profile data: no session, no group
     const extra: Attrs = {};
     if (eventName !== "consent.revoke") {
-      if (!("$session_id" in attributes)) extra.$session_id = this.#sessionId(now);
+      // an explicit `$session_id` attribute (an older caller's) still names the session
+      const sid = typeof attributes.$session_id === "string" ? attributes.$session_id : undefined;
+      context.sessionId = sid ?? this.#sessionId(now);
+      if (!("$session_id" in attributes)) extra.$session_id = context.sessionId;
+      if (this.#screen) context.screen = { name: this.#screen };
+      if (this.#campaign) context.campaign = this.#campaign;
       if (this.#groupId !== undefined && !("$group_id" in attributes))
         extra.$group_id = this.#groupId;
     }
@@ -1347,6 +1450,47 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       attributes: { ...attributes, ...extra },
       provenance: { sdk: "bivrotha-react-native", sdkVersion: SDK_VERSION },
     };
+  }
+}
+
+/** `Platform.OS` and friends as the typed context (`surface`, `app`, `os`, `device`). */
+function hostContext(h: HostInfo | undefined): Partial<WireEvent["context"]> {
+  if (!h) return {};
+  const out: Partial<WireEvent["context"]> = {
+    surface: h.os === "ios" || h.os === "android" ? h.os : "other",
+  };
+  const app = {
+    ...(h.appName ? { name: h.appName } : {}),
+    ...(h.appVersion ? { version: h.appVersion } : {}),
+    ...(h.appBuild ? { build: h.appBuild } : {}),
+    ...(h.appNamespace ? { namespace: h.appNamespace } : {}),
+    ...(h.installSource ? { installSource: h.installSource } : {}),
+  };
+  if (Object.keys(app).length) out.app = app;
+  const osName = h.os === "ios" ? "iOS" : h.os === "android" ? "Android" : h.os;
+  out.os = { name: osName, ...(h.osVersion ? { version: h.osVersion } : {}) };
+  out.device = {
+    ...(h.deviceModel ? { model: h.deviceModel } : {}),
+    type: h.isTablet ? "tablet" : "mobile",
+  };
+  return out;
+}
+
+/** NetInfo's connection `type` as `context.network.type`; undefined for not known yet. */
+function networkTypeOf(t: string | null | undefined): NetworkType | undefined {
+  switch (t) {
+    case "wifi":
+    case "cellular":
+    case "ethernet":
+      return t;
+    case "none":
+      return "offline";
+    case undefined:
+    case null:
+    case "unknown":
+      return undefined;
+    default:
+      return "other";
   }
 }
 

@@ -26,6 +26,8 @@ export interface RemoteConfig {
   purposes?: Record<string, string>;
   /** Overrides the `maxAccountsPerDevice` option. */
   maxAccountsPerDevice?: number;
+  /** The property's session timeout in seconds (event policy, 60 to 86400). Absent: 1800. */
+  sessionTimeoutSeconds?: number;
   /** Browser-only keys; carried as received. */
   autocapture?: unknown;
   plugins?: unknown;
@@ -125,7 +127,16 @@ const LISTS = ["disabledEvents", "disabledSdkVersions", "allowEvents", "denyEven
  */
 export function parseConfig(doc: unknown): RemoteConfig {
   if (!isObj(doc)) return {};
-  const { enabled, endpoint, maxAccountsPerDevice, sampling, batch, purposes, ...rest } = doc;
+  const {
+    enabled,
+    endpoint,
+    maxAccountsPerDevice,
+    sessionTimeoutSeconds,
+    sampling,
+    batch,
+    purposes,
+    ...rest
+  } = doc;
   const out: RemoteConfig = {};
   for (const [k, v] of Object.entries(rest)) {
     if (!LISTS.includes(k)) out[k] = v;
@@ -135,6 +146,8 @@ export function parseConfig(doc: unknown): RemoteConfig {
   if (typeof endpoint === "string" && /^https?:\/\//i.test(endpoint)) out.endpoint = endpoint;
   const cap = num(maxAccountsPerDevice);
   if (cap !== undefined) out.maxAccountsPerDevice = cap;
+  const st = num(sessionTimeoutSeconds);
+  if (st !== undefined && st >= 60 && st <= 86_400) out.sessionTimeoutSeconds = Math.floor(st);
   if (isObj(sampling)) {
     const events: Record<string, number> = {};
     for (const [name, v] of Object.entries(isObj(sampling.events) ? sampling.events : {})) {
