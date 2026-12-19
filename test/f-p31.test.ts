@@ -108,7 +108,7 @@ describe("sentAt and expiry (MK-82, MK-79)", () => {
     c.destroy();
   });
 
-  it("drops events older than maxEventAgeMs (default 30 days) at flush and counts them", async () => {
+  it("drops events older than maxEventAgeMs at flush and counts them", async () => {
     let t = Date.parse("2026-12-01T00:00:00Z");
     const e = edge();
     let down = true;
@@ -118,6 +118,7 @@ describe("sentAt and expiry (MK-82, MK-79)", () => {
       remoteConfig: false,
       logger: quiet,
       now: () => t,
+      maxEventAgeMs: 30 * 24 * 60 * 60 * 1000, // the default is the edge's 395 days (ev-p10.test.ts)
       fetch: async (u, i) => {
         if (down) throw new Error("offline");
         return e.f(u, i);
