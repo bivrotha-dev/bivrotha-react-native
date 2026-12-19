@@ -212,6 +212,18 @@ await bvr.track("listing_viewd", { listingId: "l_1" }); // does not compile
 
 Without a type argument any name and any attributes are accepted, as before.
 
+## Aspect types
+
+Typing the value of an aspect is opt-in, one domain at a time, and costs nothing at run time (the files hold only types):
+
+```ts
+import type { MarketplaceSellerAspects } from "@bivrotha/react-native/aspects/marketplace_seller";
+
+const traits = {
+  "marketplace_seller.fulfilment_method": "self_ship",
+} satisfies MarketplaceSellerAspects;
+```
+
 ## Storage
 
 The queue is append-only chunks, so tracking an event costs the same whether 1 or 500 events are
