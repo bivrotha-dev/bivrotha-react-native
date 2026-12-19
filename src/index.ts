@@ -99,6 +99,12 @@ export interface Options {
    * sent as X-Bivrotha-Visitor on profile, preference and feature reads. See setVisitorToken().
    */
   visitorToken?: string;
+  /**
+   * Test mode: every edge call carries `X-Bivrotha-Test: 1`. The edge validates and answers as
+   * usual but keeps the events out of profiles, audiences, destinations, billing and the network;
+   * reads return real data. Init option only (no environment variable on a device).
+   */
+  test?: boolean;
   /** Edge base URL. Default https://edge.bivrotha.com. A remote `endpoint` (regional host) wins. */
   endpoint?: string;
   /** First-party proxy base URL (https). Replaces `endpoint` and the remote `endpoint`. */
@@ -1305,7 +1311,14 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     const ctl = new AbortController();
     const t = setTimeout(() => ctl.abort(), this.#o.requestTimeoutMs ?? 10_000);
     try {
-      return await (this.#o.fetch ?? fetch)(url, { ...init, signal: ctl.signal });
+      const headers = this.#o.test
+        ? { ...(init.headers as Record<string, string> | undefined), "x-bivrotha-test": "1" }
+        : init.headers;
+      return await (this.#o.fetch ?? fetch)(url, {
+        ...init,
+        ...(headers ? { headers } : {}),
+        signal: ctl.signal,
+      });
     } finally {
       clearTimeout(t);
     }

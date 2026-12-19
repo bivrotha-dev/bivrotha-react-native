@@ -267,6 +267,13 @@ The two files merge your tracking plan and flags into `Register` of this package
 `variant` and `value` check flag keys, variants and value types. Without the files any event name
 and flag key compile, as before.
 
+## Test mode
+
+`new Bivrotha({ ..., test: true })` sends `X-Bivrotha-Test: 1` on every edge call. The edge keeps test
+events out of profiles, audiences, destinations, billing and the network; reads return real data. It is
+an init option only: there is no environment variable on a device. See
+[Test mode and sandboxes](https://bivrotha.com/docs/guides/test-mode).
+
 ## Compatibility and support
 
 - Feature support across every SDK: [SDK support matrix](SUPPORT-MATRIX.md). Every SDK runs the one shared conformance file (`sdk/conformance.json`, `testdata/conformance.json` in this repo): consent gating, batching, scheduled flush and backoff retry (cases tagged `requires: ["timer"]`), remote rules, UUIDv7 ids, purposes.
