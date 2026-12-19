@@ -207,6 +207,7 @@ const bvr = new Bivrotha<Events>({ propertyKey: "bvp_...", storage: AsyncStorage
 
 await bvr.track("listing_viewed", { listingId: "l_1" });
 await bvr.track("app_ping"); // attributes are optional when every field is
+await bvr.track("purchase", {}, { dedupeKey: "order:o-1" }); // one fact, one event whichever system reports it
 await bvr.track("listing_viewd", { listingId: "l_1" }); // does not compile
 ```
 

@@ -97,6 +97,12 @@ export interface TrackOptions extends SendOptions {
    * the latest active version. Overrides `Options.schemaVersions` for this call.
    */
   schemaVersion?: number;
+  /**
+   * One fact, one event whichever system reports it (EV-18): the first event of the property with
+   * this key and event name is stored, later ones come back `duplicate` with reason `dedupe_key`,
+   * whatever their eventId. 1 to 256 characters.
+   */
+  dedupeKey?: string;
 }
 /** Arguments of `track` checked against the event map; attributes are optional when all fields are. */
 export type TrackArgs<E extends EventMap> = {
@@ -287,6 +293,8 @@ export interface WireEvent {
   eventName: string;
   /** Left off unless pinned (`Options.schemaVersions` or the `track` option). */
   schemaVersion?: number;
+  /** The `dedupeKey` track option (EV-18); the edge reads and removes it. */
+  dedupeKey?: string;
   occurredAt: string;
   subject: { propertyIdScoped: string; accountId?: string };
   purposes: string[];
@@ -1855,6 +1863,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       eventId: uuidv7(now),
       eventName,
       ...(pin !== undefined && Number.isInteger(pin) && pin > 0 ? { schemaVersion: pin } : {}),
+      ...(to?.dedupeKey ? { dedupeKey: to.dedupeKey } : {}),
       occurredAt: new Date(now).toISOString(),
       subject: this.#accountId
         ? { propertyIdScoped: this.#anon, accountId: this.#accountId }
