@@ -6,6 +6,14 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- `routeTemplate(segments)` and `segmentScreenTracker(client)`: Expo Router screens by route template.
+  A resolved-looking screen name is marked `screen_unresolved` and warned about in `__DEV__`.
+- Remote `features` switches (`lifecycle`, `deepLinks`, `screens`, `pushToken`, `flags`,
+  `recommendations`, `messages`) and `feature(name)`.
+- Options `consent`, `personalization` (start state) and `maxEventAgeMs`; `ready()`;
+  `droppedExpired`.
+- Every batch carries `sentAt`, stamped when it is sent.
+
 - `Register`: a generated file (`bivrotha generate --live --format ts-augment
   --register=@bivrotha/react-native`, `bivrotha generate flags`) types `track` (event names and
   attributes) and `variant` / `value` (flag keys, variants, value types) with no type parameter.

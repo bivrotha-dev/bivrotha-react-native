@@ -191,6 +191,10 @@ const shared = whole.mobile as unknown as {
       storageEmpty?: boolean;
       queueEmpty?: boolean;
       errors?: string[];
+      /** Every batch carries a batch-level `sentAt` (RFC 3339). */
+      batchSentAt?: boolean;
+      /** Every event's batch was sent at least this many ms after the event happened. */
+      sentAfterOccurredMs?: number;
     };
   }[];
 };
@@ -208,15 +212,18 @@ it("runs every shared mobile case, the timer cases included", () => {
 it.each(runnable)("conformance: $name", async ({ steps, expect: want }) => {
   vi.useFakeTimers();
   const s = mem();
-  const sent: { url: string; events: Record<string, unknown>[] }[] = [];
+  const sent: { url: string; events: Record<string, unknown>[]; sentAt?: string }[] = [];
   const errors: string[] = [];
   let net = "ok";
   const f: typeof fetch = async (u, init) => {
     if (net === "offline") throw new Error("offline");
     if (isConfig(u)) return new Response("{}");
     if (net === "503") return new Response("", { status: 503 });
-    const body = JSON.parse(String(init?.body)) as { events: Record<string, unknown>[] };
-    sent.push({ url: String(u), events: body.events });
+    const body = JSON.parse(String(init?.body)) as {
+      events: Record<string, unknown>[];
+      sentAt?: string;
+    };
+    sent.push({ url: String(u), events: body.events, sentAt: body.sentAt });
     return new Response("{}", { status: 200 });
   };
   const mk = () =>
@@ -252,6 +259,18 @@ it.each(runnable)("conformance: $name", async ({ steps, expect: want }) => {
     expect(chunkKeys(s.m)).toEqual([]);
   }
   if (want.errors) expect(errors).toEqual(want.errors);
+  if (want.batchSentAt) {
+    expect(sent.length).toBeGreaterThan(0);
+    for (const b of sent) expect(Number.isNaN(Date.parse(String(b.sentAt)))).toBe(false);
+  }
+  if (want.sentAfterOccurredMs !== undefined) {
+    expect(sent.length).toBeGreaterThan(0);
+    for (const b of sent)
+      for (const e of b.events)
+        expect(
+          Date.parse(String(b.sentAt)) - Date.parse(String(e.occurredAt)),
+        ).toBeGreaterThanOrEqual(want.sentAfterOccurredMs);
+  }
   const inv = shared.invariants;
   for (const e of sent.flatMap((x) => x.events)) {
     expect(e.eventId).toMatch(new RegExp(inv.eventId));

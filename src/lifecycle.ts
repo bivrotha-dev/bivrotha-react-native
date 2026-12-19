@@ -4,6 +4,8 @@ import type { Attrs } from "./index";
 
 /** What the glue needs from a client; every `Bivrotha<E>` fits. */
 export interface ClientLike {
+  /** Remote feature switch (sdk-config `features`); a client without it has every feature on. */
+  feature?(name: string): boolean;
   track(name: string, attrs?: Attrs): Promise<void>;
   screen(name: string, attrs?: Attrs): Promise<void>;
   flush(): Promise<void>;
@@ -63,8 +65,14 @@ export function setPushToken(
   token: string,
   provider: "apns" | "fcm" | "expo",
 ): Promise<void> {
+  if (!on(client, "pushToken")) return Promise.resolve(); // switched off in the remote config
   return client.track("$push_token", { provider, token });
 }
+
+/** A feature is on unless the remote config switched it off (or the client cannot say). */
+const on = (client: ClientLike, name: string): boolean => client.feature?.(name) !== false;
+const when = (client: ClientLike, name: string, run: () => Promise<void>): Promise<void> =>
+  on(client, name) ? run() : Promise.resolve();
 
 /**
  * Wires app lifecycle, deep links and connectivity:
@@ -81,20 +89,27 @@ export function attachLifecycle(
   rn: { AppState: AppStateLike; Linking?: LinkingLike; NetInfo?: NetInfoLike },
 ): () => void {
   let last = rn.AppState.currentState ?? "active";
-  void client.track("app_opened", { cold: true });
+  // `lifecycle` off stops the events, not the config refresh and flush a return to the foreground
+  // makes: the switch must be able to come back on.
+  if (on(client, "lifecycle")) void client.track("app_opened", { cold: true });
   const subs = [
     rn.AppState.addEventListener("change", (next) => {
       if (next === "active" && last !== "active")
-        void client.track("app_opened", { cold: false }).then(() => client.resume());
+        void when(client, "lifecycle", () => client.track("app_opened", { cold: false })).then(() =>
+          client.resume(),
+        );
       else if (next !== "active" && last === "active") {
-        void client.track("app_backgrounded").then(() => client.flush());
+        void when(client, "lifecycle", () => client.track("app_backgrounded")).then(() =>
+          client.flush(),
+        );
       }
       last = next;
     }),
   ];
   if (rn.Linking) {
     const opened = (url: string | null) => {
-      if (url) void client.track("deep_link_opened", attributionFromUrl(url));
+      if (url && on(client, "deepLinks"))
+        void client.track("deep_link_opened", attributionFromUrl(url));
     };
     rn.Linking.getInitialURL().then(opened, () => {});
     subs.push(rn.Linking.addEventListener("url", (e) => opened(e.url)));
@@ -126,5 +141,31 @@ export function screenTracker(
       prev = name;
       void client.screen(name);
     }
+  };
+}
+
+/**
+ * The route template of a file-based router's segments (Expo Router `useSegments()`): group
+ * segments such as "(tabs)" are dropped and the rest joined, so `["(tabs)", "listing", "[id]"]`
+ * is "/listing/[id]". Pass the segments, never the resolved path: a screen named "/listing/123"
+ * is one screen per listing and unusable in reports.
+ */
+export function routeTemplate(segments: readonly string[]): string {
+  const parts = segments.filter((s) => s !== "" && !/^\(.*\)$/.test(s));
+  return `/${parts.join("/")}`;
+}
+
+/**
+ * Screen tracking for a file-based router: call the returned function with the current segments
+ * on every change (`useEffect(() => track(segments), [segments])`). Emits screen_view with the
+ * route template, once per change.
+ */
+export function segmentScreenTracker(client: ClientLike): (segments: readonly string[]) => void {
+  let prev: string | undefined;
+  return (segments) => {
+    const name = routeTemplate(segments);
+    if (name === prev) return;
+    prev = name;
+    void client.screen(name);
   };
 }
