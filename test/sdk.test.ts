@@ -1015,6 +1015,24 @@ describe("queue storage", () => {
     expect(s.m.has("bvr_q:0")).toBe(false);
   });
 
+  it("a failed features or recommend read is reported to onError and still thrown", async () => {
+    const errors: SdkError[] = [];
+    const c = new Bivrotha({
+      propertyKey: "pk",
+      storage: mem(),
+      fetch: down,
+      logger: quiet,
+      remoteConfig: false,
+      onError: (x) => errors.push(x),
+    });
+    await c.setConsent("granted");
+    await c.setPersonalization(true);
+    await expect(c.features(["interest.*"])).rejects.toBeDefined();
+    await expect(c.recommendations()).rejects.toBeDefined();
+    await expect(c.recommend({ candidateIds: ["a"] })).rejects.toBeDefined();
+    expect(errors.map((x) => x.kind)).toEqual(["features", "recommend", "recommend"]);
+  });
+
   it("an event over maxEventBytes is dropped at track() and reported as too_large", async () => {
     const s = mem();
     const e = edge();

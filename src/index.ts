@@ -50,7 +50,7 @@ export interface RetryPolicy {
 
 /** What `onError` receives. */
 export interface SdkError {
-  /** send, config, flags, hook, too_large, queue_overflow or queue_corrupt */
+  /** send, config, flags, features, recommend, hook, too_large, queue_overflow or queue_corrupt */
   kind: string;
   error: unknown;
   /** Number of events affected, when known. */
@@ -1003,9 +1003,15 @@ export class Bivrotha<E extends EventMap = AnyEvents> {
       "purpose=personalization",
       ...patterns.map((p) => `keys=${encodeURIComponent(p)}`),
     ].join("&");
-    const j = (await this.#get(
-      `/v1/profiles/${encodeURIComponent(this.subjectId())}/features?${q}`,
-    )) as { features?: { key: string; value?: number }[] };
+    let j: { features?: { key: string; value?: number }[] };
+    try {
+      j = (await this.#get(
+        `/v1/profiles/${encodeURIComponent(this.subjectId())}/features?${q}`,
+      )) as typeof j;
+    } catch (e) {
+      this.#report("features", e);
+      throw e;
+    }
     const out: Record<string, number> = {};
     // protojson omits zero-valued doubles
     for (const f of j.features ?? [])
@@ -1023,18 +1029,22 @@ export class Bivrotha<E extends EventMap = AnyEvents> {
     const body: Record<string, unknown> = { ...q };
     if (this.#personalization) body.subject = this.subjectId();
     for (const k of Object.keys(body)) if (body[k] === undefined) delete body[k];
-    const res = await this.#fetch(
-      `${this.#base()}${ROUTES.recommend}?k=${encodeURIComponent(this.#o.propertyKey)}`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      },
-    );
-    if (!res.ok) return failed(res, "recommend");
-    const j = (await res.json()) as Omit<Recommendations, "items"> & {
-      items?: (RawItem & Record<string, unknown>)[];
-    };
+    let j: Omit<Recommendations, "items"> & { items?: (RawItem & Record<string, unknown>)[] };
+    try {
+      const res = await this.#fetch(
+        `${this.#base()}${ROUTES.recommend}?k=${encodeURIComponent(this.#o.propertyKey)}`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        },
+      );
+      if (!res.ok) return await failed(res, "recommend");
+      j = (await res.json()) as typeof j;
+    } catch (e) {
+      this.#report("recommend", e);
+      throw e;
+    }
     const items = (j.items ?? []).map(toRecItem).filter((i): i is RecItem => i !== null);
     const out: Recommendations = { items };
     if (j.recId) out.recId = j.recId;
