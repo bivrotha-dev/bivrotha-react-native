@@ -16,6 +16,17 @@ import { eventTraceparent } from "./trace.js";
 // AsyncStorage-shaped object (see ./storage for the adapters); the queue layout is in ./queue.
 // App lifecycle, screens, deep links and push tokens live in ./lifecycle (pass RN modules in).
 export type ConsentStatus = "granted" | "denied" | "unknown";
+/** `status()`: `wrong_region` once the edge refused the property as pinned to another region. */
+export type ClientStatus = "ok" | "wrong_region";
+/** The body of a `421 wrong_region` answer. */
+export interface WrongRegion {
+  /** The region the property is pinned to: set it as the `region` option. */
+  region: string;
+  /** The region of the edge that refused it. */
+  edgeRegion: string;
+  /** The pinned region's edge base URL. Informational: the SDK never follows it. */
+  endpoint: string;
+}
 export type Attrs = Record<string, unknown>;
 
 /**
@@ -125,7 +136,7 @@ export interface RetryPolicy {
 
 /** What `onError` receives. */
 export interface SdkError {
-  /** send, config, flags, features, recommend, hook, too_large, queue_overflow or queue_corrupt */
+  /** send, config, flags, features, recommend, hook, too_large, queue_overflow, queue_corrupt or wrong_region */
   kind: string;
   error: unknown;
   /** Number of events affected, when known. */
@@ -134,6 +145,10 @@ export interface SdkError {
   status?: number;
   /** The edge's `error` code of a rejected batch (for example `too_large`). */
   code?: string;
+  /** `wrong_region`: the region the property's data is pinned to (use it as the `region` option). */
+  region?: string;
+  /** `wrong_region`: that region's edge base URL. */
+  endpoint?: string;
 }
 
 /** What the host app's native modules know about the app and the device. */
@@ -868,6 +883,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   #init: Promise<void> = Promise.resolve();
   #maxAgeMs: number;
   #droppedExpired = 0;
+  /** Set by the first 421 wrong_region: the client has stopped for this run of the app (CS-56). */
+  #halted: WrongRegion | undefined;
 
   constructor(o: Options) {
     this.#o = o;
@@ -946,6 +963,49 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
 
   get consent(): ConsentStatus {
     return this.#status;
+  }
+
+  /**
+   * `"wrong_region"` once the edge answered `421 wrong_region` (the property's data is pinned to
+   * another region): the queue is purged and track, identify and flush do nothing until the app
+   * restarts with `region` set to `wrongRegion().region`. `"ok"` otherwise.
+   */
+  status(): ClientStatus {
+    return this.#halted ? "wrong_region" : "ok";
+  }
+
+  /** Where the property's data lives, once `status()` is `"wrong_region"`. */
+  wrongRegion(): WrongRegion | undefined {
+    return this.#halted;
+  }
+
+  /** The first 421 wrong_region stops the client: nothing held, nothing sent, one onError. */
+  async #halt(e: BivrothaError): Promise<void> {
+    if (this.#halted) return;
+    const b = (e.body ?? {}) as Partial<WrongRegion>;
+    const str = (v: unknown) => (typeof v === "string" ? v : "");
+    const halted = {
+      region: str(b.region),
+      edgeRegion: str(b.edgeRegion),
+      endpoint: str(b.endpoint),
+    };
+    this.#halted = halted;
+    this.#mem = [];
+    this.#disarm();
+    await this.#serial(() => this.#queue.clear());
+    this.#log.warn(`wrong_region: this property's data lives in "${halted.region}"`);
+    try {
+      this.#o.onError?.({
+        kind: "wrong_region",
+        error: e,
+        status: 421,
+        code: "wrong_region",
+        region: halted.region,
+        endpoint: halted.endpoint,
+      });
+    } catch (err) {
+      this.#log.error("onError threw", err);
+    }
   }
 
   get personalization(): boolean {
@@ -1031,7 +1091,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
 
   async #track(name: string, attrs: Attrs = {}, to?: TrackOptions): Promise<void> {
     await this.#init;
-    if (this.#status === "denied" || this.#destroyed) return;
+    if (this.#status === "denied" || this.#destroyed || this.#halted) return;
     if (this.#cfg.enabled === false) return; // remote kill switch: not even held
     const made = this.#make(name, attrs, to);
     if (!this.#fits(made)) return;
@@ -1159,12 +1219,17 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    * A failure is reported to `onError` (kind `config`) and rethrown; the last config stays.
    */
   async refreshConfig(): Promise<RemoteConfig> {
+    if (this.#halted) return this.#cfg;
     try {
       const doc = await this.#get(
         `${ROUTES.sdkConfig}?k=${encodeURIComponent(this.#o.propertyKey)}`,
       );
       await this.#applyConfig(parseConfig(doc), true);
     } catch (e) {
+      if (e instanceof BivrothaError && e.status === 421 && e.code === "wrong_region") {
+        await this.#halt(e);
+        return this.#cfg;
+      }
       this.#report("config", e);
       throw e;
     }
@@ -1306,7 +1371,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
 
   /** flush() without waiting for the constructor's consent (setConsent itself runs it). */
   async #flush(): Promise<void> {
-    if (this.#status !== "granted" || this.#destroyed) return;
+    if (this.#status !== "granted" || this.#destroyed || this.#halted) return;
     while (this.#flushing) await this.#flushing;
     this.#disarm();
     this.#flushing = this.#drain().finally(() => {
@@ -1317,7 +1382,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
 
   async #drain(): Promise<void> {
     for (;;) {
-      if (this.#status !== "granted" || this.#destroyed || !this.#online) return;
+      if (this.#status !== "granted" || this.#destroyed || this.#halted || !this.#online) return;
       // after every track() already queued
       const batch: Batch | null = await this.#serial(() => this.#queue.head());
       if (!batch) return;
@@ -1351,6 +1416,10 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
         continue;
       }
       const rejected = await toError(res, "batch rejected");
+      if (res.status === 421 && rejected.code === "wrong_region") {
+        await this.#halt(rejected); // not retried, not repeated: the queue is purged
+        return;
+      }
       if (res.status >= 400 && !rejected.retryable) {
         // never accepted however often it is sent (the body says so; else a 4xx other than
         // 408/429): dropped, and said so
@@ -1716,7 +1785,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     const res = await this.#fetch(`${this.#base()}${path}`, {
       headers: this.#visitorHeaders(),
     });
-    if (!res.ok) throw new Error(`${path.split("?")[0]}: status ${res.status}`);
+    if (!res.ok) throw await toError(res, path.split("?")[0] ?? path); // same message, with the body
     return res.json();
   }
 
