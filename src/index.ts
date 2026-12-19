@@ -1,3 +1,10 @@
+import type {
+  LookalikeResponse,
+  LookalikeScoreResponse,
+  Preferences,
+  PreferencesCleared,
+  Profile,
+} from "./edge-types.gen.js";
 import { type Batch, byteLength, Queue } from "./queue.js";
 import { REGIONS, ROUTES } from "./routes.gen.js";
 import {
@@ -30,7 +37,26 @@ export type PreferenceWarning = {
   suggestion?: string;
 };
 /** The answer to a preference write: the stored preferences and any warnings. */
-export type PreferenceWrite = Record<string, unknown> & { warnings?: PreferenceWarning[] };
+export type PreferenceWrite = Preferences;
+/** Read results, generated from the edge OpenAPI (tools/sdk-gen). */
+export type {
+  LookalikeIndexBuilding,
+  LookalikeInsufficientSupport,
+  LookalikeNoConsent,
+  LookalikeOk,
+  LookalikeResponse,
+  LookalikeScoreIndexBuilding,
+  LookalikeScoreInsufficientSupport,
+  LookalikeScoreNoConsent,
+  LookalikeScoreOk,
+  LookalikeScoreResponse,
+  Preference,
+  Preferences,
+  PreferencesCleared,
+  Profile,
+} from "./edge-types.gen.js";
+/** What `preferences.get` and a write answer (the OpenAPI schema `Preferences`). */
+export type PreferencesDocument = Preferences;
 
 /**
  * The one place an app declares its tracking plan and flags. Empty here; a generated file merges
@@ -1488,23 +1514,23 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       outcomes?: string[];
       explain?: boolean;
     } = {},
-  ): Promise<Record<string, unknown>> {
-    return this.#postJson(ROUTES.lookalike, { ...o, context }, "lookalike");
+  ): Promise<LookalikeResponse> {
+    return this.#postJson<LookalikeResponse>(ROUTES.lookalike, { ...o, context }, "lookalike");
   }
 
-  /** Similarity to a seed (segment, audience, list, `best_customers`): `{ score, percentile }`. */
+  /** Similarity to a seed (segment, audience, list, `best_customers`): `{ status, score, percentile }`. */
   async lookalikeScore(
     seed: string,
     o: {
       subject?: { anonymousId?: string; accountId?: string } | null;
       context?: Record<string, unknown> | null;
     } = {},
-  ): Promise<Record<string, unknown>> {
+  ): Promise<LookalikeScoreResponse> {
     if (!seed) throw new Error("lookalikeScore: seed is required");
-    return this.#postJson(ROUTES.lookalikeScore, { seed, ...o }, "lookalikeScore");
+    return this.#postJson<LookalikeScoreResponse>(ROUTES.lookalikeScore, { seed, ...o }, "lookalikeScore");
   }
 
-  async #postJson(route: string, fields: Record<string, unknown>, what: string) {
+  async #postJson<T>(route: string, fields: Record<string, unknown>, what: string): Promise<T> {
     const body = Object.fromEntries(Object.entries(fields).filter(([, v]) => v != null));
     const res = await this.#fetch(
       `${this.#base()}${route}?k=${encodeURIComponent(this.#o.propertyKey)}`,
@@ -1515,7 +1541,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       },
     );
     if (!res.ok) return failed(res, what);
-    return (await res.json()) as Record<string, unknown>;
+    return (await res.json()) as T;
   }
 
   /** Re-ranks candidate item ids for this user (`candidateIds` mode); [] without personalization. */
@@ -1531,7 +1557,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    */
   async profile(
     o: { include?: string[]; keys?: string[]; explain?: boolean } = {},
-  ): Promise<Record<string, unknown> | null> {
+  ): Promise<Profile | null> {
     if (!this.#canPersonalize()) return null;
     const q = [`k=${encodeURIComponent(this.#o.propertyKey)}`, "purpose=personalization"];
     if (o.include?.length) q.push(`include=${encodeURIComponent(o.include.join(","))}`);
@@ -1539,7 +1565,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     if (o.explain) q.push("explain=1");
     return (await this.#get(
       `/v1/profiles/${encodeURIComponent(this.subjectId())}?${q.join("&")}`,
-    )) as Record<string, unknown>;
+    )) as Profile;
   }
 
   /**
@@ -1548,15 +1574,15 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    * one key. Null before consent.
    */
   readonly preferences = {
-    get: () => this.#prefs("GET"),
-    set: (values: Record<string, unknown>) =>
-      this.#prefs("PUT", { values }) as Promise<PreferenceWrite | null>,
+    get: (): Promise<Preferences | null> => this.#prefs("GET"),
+    set: (values: Record<string, unknown>): Promise<Preferences | null> =>
+      this.#prefs("PUT", { values }),
     /**
      * Clears what the person told us (`stated`, the default), or `source`: `inferred`, `network`,
      * `all`, or a list such as `inferred,network`.
      */
-    clear: (o: { source?: string } = {}) =>
-      this.#prefs("DELETE", undefined, o.source ? `&source=${encodeURIComponent(o.source)}` : ""),
+    clear: (o: { source?: string } = {}): Promise<PreferencesCleared | null> =>
+      this.#prefs<PreferencesCleared>("DELETE", undefined, o.source ? `&source=${encodeURIComponent(o.source)}` : ""),
   };
 
   /**
@@ -1594,11 +1620,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     return ROUTES.messages.replace("{subject}", encodeURIComponent(this.subjectId()));
   }
 
-  async #prefs(
-    method: string,
-    body?: unknown,
-    query = "",
-  ): Promise<Record<string, unknown> | null> {
+  async #prefs<T = Preferences>(method: string, body?: unknown, query = ""): Promise<T | null> {
     if (this.#status !== "granted") return null;
     const path = `/v1/profiles/${encodeURIComponent(this.subjectId())}/preferences`;
     const res = await this.#fetch(
@@ -1612,7 +1634,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
         : { method, headers: this.#visitorHeaders() },
     );
     if (!res.ok) throw new Error(`preferences: status ${res.status}`);
-    return (await res.json()) as Record<string, unknown>;
+    return (await res.json()) as T;
   }
 
   /**

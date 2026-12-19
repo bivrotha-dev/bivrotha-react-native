@@ -1,3 +1,5 @@
+import type { Preferences, PreferencesCleared } from "./edge-types.gen.js";
+
 /** Channels a topic is switched per (MK-89). */
 export type TopicChannel = "email" | "sms" | "push" | "in_app" | "chat";
 
@@ -40,21 +42,25 @@ export function createPreferencesExt(c: PreferencesExtContext) {
     `${c.base}/v1/profiles/${encodeURIComponent(c.subject())}/preferences?k=${encodeURIComponent(c.propertyKey)}${
       group ? `&group=${encodeURIComponent(group)}` : ""
     }`;
-  async function call(method: string, o: PreferenceOptions, body?: unknown) {
+  async function call<T = Preferences>(
+    method: string,
+    o: PreferenceOptions,
+    body?: unknown,
+  ): Promise<T> {
     const res = await c.fetch(url(o.group), {
       method,
       headers: body ? { "content-type": "application/json", ...c.headers() } : c.headers(),
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
     if (!res.ok) throw new Error(`preferences: status ${res.status}`);
-    return (await res.json()) as Record<string, unknown>;
+    return (await res.json()) as T;
   }
   const set = (values: Record<string, unknown>, o: PreferenceOptions = {}) =>
     call("PUT", o, { values, ...(o.consent ? { consent: o.consent } : {}) });
   return {
     get: (o: PreferenceOptions = {}) => call("GET", o),
     set,
-    clear: (o: PreferenceOptions = {}) => call("DELETE", o),
+    clear: (o: PreferenceOptions = {}) => call<PreferencesCleared>("DELETE", o),
     async topics(): Promise<TopicList> {
       const res = await c.fetch(
         `${c.base}/v1/preferences/topics?k=${encodeURIComponent(c.propertyKey)}`,
