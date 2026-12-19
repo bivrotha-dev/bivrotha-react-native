@@ -392,7 +392,7 @@ export interface RecItem {
   /** The strategy's own score on 0..1 before any rule; comparable across requests for one strategy. */
   relevance?: number;
   /** Re-rank with `personalWeight` or `candidates[].score`: the two sides of the blend, each 0..1. */
-  scores?: { caller: number; personal: number };
+  scores?: { caller: number; personal: number; query?: number };
   /** "Because you viewed X": `code` (trending, similar, ...), `text`, anchor `itemId`. */
   reason?: { code?: string; text?: string; itemId?: string };
   /** Provenance of the reason: first_party, profile_interests or catalog. */
@@ -436,6 +436,20 @@ export interface RecommendRequest {
    */
   personalWeight?: number;
   /**
+   * What the person searched for (at most 256 characters). With `candidateIds` or `candidates` the
+   * re-rank is query-aware: taste counts fully only on items that match the query, and each item's
+   * `scores.query` says how well it matched. Without candidates the catalog rows whose title, brand
+   * or category match the text are the candidates (strategy `for_query`, `personalWeight` defaults
+   * to 0.5 with the text rank as the caller side). Token matching only: no typo tolerance, no
+   * synonyms. The text is used for this read only and is not stored.
+   */
+  query?: string;
+  /** Your id of this search: echoed on the answer, and sent as `searchId` on the `searched`,
+   * `recommendation_shown` and `recommendation_clicked` events of the search. */
+  searchId?: string;
+  /** Skip this many ranked items before `limit` (0 to 900); with `query`, `candidateIds` or `candidates`. */
+  offset?: number;
+  /**
    * Item-vector blend (MK-40; needs a declared vector space on the catalog). `vector` (0..1) is the
    * weight of vector similarity: `similar` scores `w * similarity + (1 - w) * catalog score`
    * (default 0.7), `for_you` adds `w * similarity` to the taste score (default 0.3). 0 ignores the
@@ -458,6 +472,10 @@ export interface Recommendations {
   fallback?: string;
   /** False when the list was built without the person's profile (no consent, or no signal). */
   personalized?: boolean;
+  /** The request's `searchId`. */
+  searchId?: string;
+  /** Query and re-rank modes: candidates kept after the filters, before `offset` and `limit`. */
+  total?: number;
   items: RecItem[];
   /** Candidates the edge left out, and why (re-rank mode). */
   removed?: RemovedItem[];
@@ -478,6 +496,8 @@ export interface RecommendationShownProps {
   variant?: string;
   itemIds?: string[];
   viewedItemIds?: string[];
+  /** The `searchId` of the search that produced the list (RC-72). */
+  searchId?: string;
 }
 
 /**
@@ -491,6 +511,8 @@ export interface RecommendationClickedProps {
   strategy?: string;
   variant?: string;
   position?: number;
+  /** The `searchId` of the search that produced the list (RC-72). */
+  searchId?: string;
 }
 
 /** A candidate the edge left out of a recommendation. */
@@ -1469,6 +1491,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     if (j.fallback) out.fallback = j.fallback;
     if (typeof j.personalized === "boolean") out.personalized = j.personalized;
     if (j.removed) out.removed = j.removed;
+    if (j.searchId) out.searchId = j.searchId;
+    if (typeof j.total === "number") out.total = j.total;
     return out;
   }
 
