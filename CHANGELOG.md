@@ -6,6 +6,7 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- `flags-level3`: `evaluateLevel3` (group buckets, `semver_gte`, `semver_lt`, `semver_eq`, `before`, `after` and `min_sdk` on top of the flag evaluator), `groupOf`, `parseSemver`, `FLAGS_SDK_LEVEL` and `FlagsAge` (the `flagsMaxAgeMs` clock: default 30000, at least 5000, 0 = never).
 - `routeTemplate(segments)` and `segmentScreenTracker(client)`: Expo Router screens by route template.
   A resolved-looking screen name is marked `screen_unresolved` and warned about in `__DEV__`.
 - Remote `features` switches (`lifecycle`, `deepLinks`, `screens`, `pushToken`, `flags`,
