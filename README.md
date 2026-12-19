@@ -319,6 +319,31 @@ The two files merge your tracking plan and flags into `Register` of this package
 `variant` and `value` check flag keys, variants and value types. Without the files any event name
 and flag key compile, as before.
 
+## Observing requests
+
+Every request goes through one path. `fetch` replaces the global fetch (a test double, an
+instrumented fetch); `onRequest` and `onResponse` watch it:
+
+```ts
+const bv = new Bivrotha({
+  propertyKey: "bvp_...",
+  storage,
+  onRequest: (r) => log.debug(r.op, r.method, r.path, r.requestId),
+  onResponse: (r) => metrics.timing(`bivrotha.${r.op}`, r.durationMs, { status: r.status }),
+});
+```
+
+`RequestInfo` is `{ op, method, url, path, attempt, requestId, bytes? }` (`op` is the route's name:
+`batch`, `recommend`, `sdkConfig`, `profileFeatures`, ...; `attempt` is 0 on the first try and counts
+the retries of a batch). `ResponseInfo` adds `status` (0 on a network error or timeout),
+`durationMs`, `ok`, `willRetry` and `error?`. A hook that throws is reported to `onError` as kind
+`hook`.
+
+Each request carries `X-Request-Id`: the id from the `requestId` option (`() => string`, default a
+UUIDv7). The edge returns it, stores it with the request (`GET /api/v1/requests?requestId=<id>`) and
+echoes it as `requestId` in error bodies. `BivrothaError.requestId` is the body's `requestId`, else
+the answer's `X-Request-Id`, else the id that was sent, and `onError` receives it as `requestId`.
+
 ## Test mode
 
 `new Bivrotha({ ..., test: true })` sends `X-Bivrotha-Test: 1` on every edge call. The edge keeps test
