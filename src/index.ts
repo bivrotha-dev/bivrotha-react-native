@@ -5,6 +5,40 @@ import { ROUTES } from "./routes.gen";
 // App lifecycle, screens, deep links and push tokens live in ./lifecycle (pass RN modules in).
 export type ConsentStatus = "granted" | "denied" | "unknown";
 export type Attrs = Record<string, unknown>;
+/** Event name to its attributes, e.g. generated from the tracking plan. */
+export type EventMap = Record<string, Attrs>;
+
+/**
+ * The one place an app declares its tracking plan and flags. Empty here; a generated file merges
+ * into it (`bivrotha generate --live --format ts-augment --register=@bivrotha/react-native`,
+ * `bivrotha generate flags --register=@bivrotha/react-native`), after which `track`, `variant` and `value`
+ * are typed with no type parameter.
+ */
+// biome-ignore lint/suspicious/noEmptyInterface: filled by declaration merging in the app
+export interface Register {}
+/** The event map of `Register`, or any name with any properties when the app declares none. */
+export type RegisteredEvents = Register extends { events: infer E extends EventMap } ? E : EventMap;
+/** What a flag resolves to: its variant keys and the type of its value. */
+export interface FlagShape {
+  variant: string;
+  value: unknown;
+}
+/** The flags of `Register`, or any key when the app declares none. */
+export type RegisteredFlags = Register extends { flags: infer F } ? F : Record<string, FlagShape>;
+/** A flag key: the keys of `Register["flags"]`, or any string. */
+export type FlagKey = keyof RegisteredFlags & string;
+/** Flag keys the app declared; `never` without `Register["flags"]`. */
+export type DeclaredFlagKey = Register extends { flags: infer F } ? keyof F & string : never;
+/** Any key while the app declares no flags; `never` once it does, so every key is checked. */
+export type UndeclaredFlagKey = Register extends { flags: unknown } ? never : string;
+type VariantOf<F> = F extends { variant: infer V extends string } ? V : string;
+type ValueOf<F> = F extends { value: infer V } ? V : unknown;
+/** The variant keys of flag `K`. */
+export type FlagVariant<K extends FlagKey> = VariantOf<RegisteredFlags[K]>;
+/** The value type of flag `K`. */
+export type FlagValue<K extends FlagKey> = ValueOf<RegisteredFlags[K]>;
+/** The attributes argument of `track`: required when the event has a required field. */
+export type TrackArgs<A> = Partial<A> extends A ? [attrs?: A] : [attrs: A];
 
 export interface Storage {
   getItem(k: string): Promise<string | null>;
@@ -434,6 +468,11 @@ export class Bivrotha {
     }
   }
 
+  /** Typed by `Register["events"]` when the app declares it; any name and attributes otherwise. */
+  track<K extends keyof RegisteredEvents & string>(
+    name: K,
+    ...args: TrackArgs<RegisteredEvents[K]>
+  ): Promise<void>;
   async track(name: string, attrs: Attrs = {}): Promise<void> {
     if (this.#status === "denied") return;
     if (this.#cfg.enabled === false) return; // remote kill switch: not even held
@@ -607,12 +646,25 @@ export class Bivrotha {
     return d;
   }
 
-  /** Variant key for `key`; see decision(). */
+  /** Variant key for `key`; see decision(). Key and variant are checked against `Register["flags"]`. */
+  variant<K extends FlagKey>(
+    key: K,
+    opts?: Omit<FlagOpts, "fallback"> & { fallback?: FlagVariant<K> },
+  ): Promise<FlagVariant<K>>;
   async variant(key: string, opts: FlagOpts = {}): Promise<string> {
     return (await this.decision(key, opts)).variant;
   }
 
-  /** Typed value (FLG-5): `fallback` without consent, for an unknown flag or another type. */
+  /**
+   * Typed value (FLG-5): `fallback` without consent, for an unknown flag or another type. With
+   * `Register["flags"]` the key is checked and the value type comes from the flag.
+   */
+  value<K extends DeclaredFlagKey>(
+    key: K,
+    fallback: FlagValue<K>,
+    opts?: Omit<FlagOpts, "fallback">,
+  ): Promise<FlagValue<K>>;
+  value<T>(key: UndeclaredFlagKey, fallback: T, opts?: Omit<FlagOpts, "fallback">): Promise<T>;
   async value<T>(key: string, fallback: T, opts: Omit<FlagOpts, "fallback"> = {}): Promise<T> {
     const miss = "\u0000miss";
     const d = await this.decision(key, { ...opts, fallback: miss });

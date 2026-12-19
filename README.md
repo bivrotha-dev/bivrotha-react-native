@@ -99,6 +99,19 @@ emails) are never sent.
 | `attachLifecycle`, `screenTracker`, `setPushToken`, `attributionFromUrl`                          | React Native glue                                         |
 | `uuidv7`, `bucket`, `evaluate`, `globMatch`                                                       | pure helpers (exported for tests)                         |
 
+## Typed events and flags
+
+```sh
+npm i -D @bivrotha/cli && npx bivrotha login   # once
+npx bivrotha generate --live --format ts-augment --register=@bivrotha/react-native --out src
+npx bivrotha generate flags --live --property <id> --register=@bivrotha/react-native --out src
+```
+
+The two files merge your tracking plan and flags into `Register` of this package. After that
+`track("sigup")` is a compile error, an event with a required field needs its attributes, and
+`variant` and `value` check flag keys, variants and value types. Without the files any event name
+and flag key compile, as before.
+
 ## Compatibility and support
 
 - Feature support across every SDK: [SDK support matrix](SUPPORT-MATRIX.md). Every SDK runs the one shared conformance file (`sdk/conformance.json`, `testdata/conformance.json` in this repo): consent gating, batching, retries, UUIDv7 ids, purposes.
