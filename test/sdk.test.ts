@@ -1663,6 +1663,20 @@ describe("actor (F-P10)", () => {
   });
 });
 
+describe("dedupeKey (EV-18)", () => {
+  it("travels in the envelope of the event that sets it and no other", async () => {
+    const e = edge();
+    const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: e.f, flushIntervalMs: 0 });
+    await c.setConsent("granted");
+    await c.track("purchase", {}, { dedupeKey: "order:o-1" });
+    await c.track("purchase");
+    await c.flush();
+    const [a, b] = e.got.flatMap((x) => x.body.events);
+    expect(a?.dedupeKey).toBe("order:o-1");
+    expect(b && "dedupeKey" in b).toBe(false);
+  });
+});
+
 // DX-3: the region option picks the host from the generated REGIONS table; an explicit endpoint wins.
 type RegionCase = {
   name: string;
