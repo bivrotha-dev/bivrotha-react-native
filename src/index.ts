@@ -224,7 +224,12 @@ export interface FlagOpts {
 }
 export interface RecItem {
   id: string;
+  /** Orders items within one answer; use `relevance` for thresholds. */
   score: number;
+  /** The strategy's own score on 0..1 before any rule; comparable across requests for one strategy. */
+  relevance?: number;
+  /** Re-rank with `personalWeight` or `candidates[].score`: the two sides of the blend, each 0..1. */
+  scores?: { caller: number; personal: number };
   /** "Because you viewed X": `code` (trending, similar, ...), `text`, anchor `itemId`. */
   reason?: { code?: string; text?: string; itemId?: string };
   /** Provenance of the reason: first_party, profile_interests or catalog. */
@@ -250,12 +255,22 @@ export interface RecommendRequest {
     category?: string;
     price?: number | { amount: number; currency?: string };
     currency?: string;
+    /** Your own score for the candidate (any scale, higher is better): the caller side of `personalWeight`. */
+    score?: number;
     [attr: string]: unknown;
   }>;
   seenIds?: string[];
-  /** Sent as-is: see docs/recommendations.md section 6. */
+  /** Sent as-is: see docs/recommendations.md section 6 (`knownOnly` drops ids the catalog does not hold). */
   filters?: Record<string, unknown>;
   rules?: Record<string, unknown>;
+  /**
+   * Re-rank mode (needs `candidateIds` or `candidates`): blend your order with the personal ranking,
+   * `(1 - w) * caller + w * personal`. 0 keeps your order (by `candidates[].score`, else by position),
+   * 1 is the personal order with candidates that have no signal after it. The answer's strategy is
+   * `blend` and each item carries `scores`.
+   */
+  personalWeight?: number;
+  /** 1 to 100; up to 1000 in re-rank mode (`candidateIds` or `candidates`). */
   limit?: number;
   purpose?: string;
   fields?: string[];
@@ -274,16 +289,35 @@ export interface Recommendations {
 /** A candidate the edge left out of a recommendation. */
 export interface RemovedItem {
   id: string;
-  reason: "seen" | "viewed" | "purchased" | "hidden" | "excluded" | "filtered" | (string & {});
+  reason:
+    | "seen"
+    | "viewed"
+    | "purchased"
+    | "hidden"
+    | "excluded"
+    | "unavailable"
+    | "unknown"
+    | "diversity"
+    | "filtered"
+    | (string & {});
 }
 
-type RawItem = { id?: string; itemId?: string; score?: number; reason?: RecItem["reason"] };
+type RawItem = {
+  id?: string;
+  itemId?: string;
+  score?: number;
+  relevance?: number;
+  scores?: RecItem["scores"];
+  reason?: RecItem["reason"];
+};
 
 export function toRecItem(raw: RawItem & Record<string, unknown>): RecItem | null {
-  const { id, itemId, score, reason, ...rest } = raw;
+  const { id, itemId, score, relevance, scores, reason, ...rest } = raw;
   const key = id ?? itemId;
   if (typeof key !== "string") return null;
   const out: RecItem = { id: key, score: score ?? 0 }; // protojson omits zero doubles
+  if (relevance !== undefined) out.relevance = relevance;
+  if (scores) out.scores = scores;
   if (reason) out.reason = reason;
   if (Object.keys(rest).length) out.fields = rest;
   return out;

@@ -18,6 +18,7 @@ import {
   type SdkError,
   type Storage,
   sqliteStorage,
+  toRecItem,
   type WireEvent,
 } from "../src/index";
 
@@ -1197,5 +1198,24 @@ describe("queue storage", () => {
       await killed.setConsent("granted");
       expect([...m.keys()].filter((k) => k.startsWith("bvr_q"))).toEqual([]);
     });
+  });
+});
+
+it("toRecItem keeps relevance and the blend scores as typed fields, not catalog fields", () => {
+  const item = toRecItem({
+    id: "a",
+    score: 0.7,
+    relevance: 0.4,
+    scores: { caller: 1, personal: 0 },
+    reason: { code: "candidate", text: "Selected for you" },
+    title: "Boots",
+  });
+  expect(item).toEqual({
+    id: "a",
+    score: 0.7,
+    relevance: 0.4,
+    scores: { caller: 1, personal: 0 },
+    reason: { code: "candidate", text: "Selected for you" },
+    fields: { title: "Boots" },
   });
 });
