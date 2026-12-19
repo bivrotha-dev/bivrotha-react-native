@@ -280,6 +280,63 @@ it.each(v2.cases)("flags v2: $name", (c) => {
   expect(evaluateWith(v2.flags.find((f) => f.key === c.flag) as Flag, c.ctx)).toEqual(c.expect);
 });
 
+// v3 (AJ-67 purpose, AJ-68 bucket_by and bucket_id, AJ-69 preference.<key>)
+const v3 = (vectors as unknown as { v3: { flags: Flag[]; cases: typeof v2.cases } }).v3;
+it.each(v3.cases)("flags v3: $name", (c) => {
+  expect(evaluateWith(v3.flags.find((f) => f.key === c.flag) as Flag, c.ctx)).toEqual(c.expect);
+});
+
+it("serves a necessary flag without consent and keeps a first_seen_id variant across identify", async () => {
+  const two = [
+    { key: "control", weight: 50 },
+    { key: "b", weight: 50 },
+  ];
+  const flags: Flag[] = [
+    {
+      key: "rel",
+      enabled: true,
+      default_variant: "control",
+      purpose: "necessary",
+      variants: two,
+    },
+    {
+      key: "fsi",
+      enabled: true,
+      default_variant: "control",
+      bucket_by: "first_seen_id",
+      variants: two,
+    },
+  ];
+  const batches: WireEvent[] = [];
+  const f: typeof fetch = async (u, init) => {
+    if (String(u).includes("/v1/flags")) return new Response(JSON.stringify({ flags }));
+    if (isConfig(u)) return new Response("{}");
+    batches.push(...(JSON.parse(String(init?.body)) as { events: WireEvent[] }).events);
+    return new Response("{}");
+  };
+  const s = mem();
+  const c = new Bivrotha({ propertyKey: "pk", storage: s, fetch: f, logger: quiet });
+  // no consent at all: a necessary flag still serves a fixed id's variant; nothing is stored or sent
+  const ids = await Promise.all(
+    Array.from({ length: 40 }, (_, i) => c.variant("rel", { bucketId: `id${i}` })),
+  );
+  expect(new Set(ids)).toEqual(new Set(["control", "b"]));
+  expect(await c.variant("rel")).toBe("control"); // no id: only fixed rules decide
+  expect(await c.variant("fsi")).toBe("control"); // a personalization flag fails closed
+  expect(s.m.size).toBe(0);
+  expect(batches).toHaveLength(0);
+  // with consent: the first id is kept, and identify does not move the bucket
+  await c.setConsent("granted");
+  await c.setPersonalization(true);
+  expect(s.m.get("bvr_fid")).toBe(c.anonymousId);
+  const before = await c.variant("fsi");
+  await c.identify("account-9");
+  expect(await c.variant("fsi")).toBe(before);
+  expect(s.m.get("bvr_fid")).toBe(c.anonymousId);
+  await c.reset();
+  expect(s.m.get("bvr_fid")).toBe(c.anonymousId); // the new person's first id
+});
+
 it("alias, group ($group_id), kill switch, account cap, profile and preferences", async () => {
   const s = mem();
   const calls: { url: string; method: string; body?: string | undefined }[] = [];

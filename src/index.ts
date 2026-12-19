@@ -173,7 +173,7 @@ export interface Variant {
   value?: unknown;
 }
 export interface Condition {
-  /** `audience`, `environment`, `subject` or `trait.<name>` */
+  /** `audience`, `environment`, `subject`, `trait.<name>` or `preference.<key>` */
   attr: string;
   op: string;
   value?: unknown;
@@ -197,6 +197,13 @@ export interface Flag {
   environments?: string[] | null;
   start_at?: string | null;
   end_at?: string | null;
+  /**
+   * `personalization` (default) or `necessary` (AJ-67): an operational flag, evaluated without the
+   * personalization purpose; it cannot target by audience or prediction score.
+   */
+  purpose?: "personalization" | "necessary";
+  /** What the bucket is hashed on (AJ-68): `subject` (default), `first_seen_id` or `group:<kind>`. */
+  bucket_by?: string;
 }
 export interface Decision {
   variant: string;
@@ -214,12 +221,23 @@ export interface EvalContext {
   environment?: string | undefined;
   /** Unix ms for the schedule check; omitted = skip it. */
   now?: number | undefined;
+  /** Stated preferences for `preference.<key>` conditions (AJ-69). */
+  preferences?: Record<string, unknown> | undefined;
+  /** The id a flag with `bucket_by` other than `subject` is hashed on (AJ-68); empty = `subject`. */
+  bucket_id?: string | undefined;
 }
 
 export interface FlagOpts {
   segments?: string[];
   /** Person attributes for `trait.<name>` rule conditions. */
   traits?: Record<string, unknown>;
+  /** Stated preferences for `preference.<key>` rule conditions. */
+  preferences?: Record<string, unknown>;
+  /**
+   * The id to bucket on (AJ-67/68). Without it: the account id, else the anonymous id once consent
+   * is granted, else none (fixed-variant rules and the kill switch still apply).
+   */
+  bucketId?: string;
   fallback?: string;
 }
 export interface RecItem {
@@ -327,6 +345,8 @@ export const SDK_VERSION = "0.5.0";
 const DEFAULT_ENDPOINT = "https://edge.bivrotha.com";
 const CKEY = "bvr_cfg";
 const AKEY = "bvr_aid";
+/** The first anonymous id this install saw (AJ-68): never overwritten by identify. */
+const FKEY = "bvr_fid";
 const PKEY = "bvr_pz";
 const ACKEY = "bvr_acc";
 
@@ -383,6 +403,7 @@ export function matches(c: Condition, ctx: EvalContext): boolean {
   else if (c.attr === "environment") actual = ctx.environment;
   else if (c.attr === "subject") actual = ctx.subject ?? "";
   else if (c.attr.startsWith("trait.")) actual = ctx.traits?.[c.attr.slice(6)];
+  else if (c.attr.startsWith("preference.")) actual = ctx.preferences?.[c.attr.slice(11)];
   const missing = actual === undefined || actual === null;
   const list = Array.isArray(c.value) ? c.value : [c.value];
   const anyIn = (a: unknown) =>
@@ -433,8 +454,12 @@ export function evaluateWith(flag: Flag, ctx: EvalContext): Decision {
   });
   const def = decide(flag.default_variant, false);
   const total = flag.variants.reduce((s, v) => s + v.weight, 0);
-  const subject = ctx.subject;
-  if (!ctx.personalization || !flag.enabled || total === 0 || !subject) return def;
+  const necessary = flag.purpose === "necessary";
+  if (!flag.enabled || total === 0) return def;
+  if (!necessary && (!ctx.personalization || !ctx.subject)) return def;
+  // The hash input: the subject, or the stable id of the flag's bucket_by.
+  const hashId =
+    (flag.bucket_by ?? "subject") === "subject" ? ctx.subject : ctx.bucket_id || ctx.subject;
   const envs = flag.environments ?? [];
   if (envs.length && !(ctx.environment && envs.includes(ctx.environment))) return def;
   if (ctx.now !== undefined) {
@@ -443,8 +468,9 @@ export function evaluateWith(flag: Flag, ctx: EvalContext): Decision {
     if (ctx.now < start || ctx.now >= end) return def; // NaN compares false: no bound
   }
   const split = (pct: number): Decision => {
-    if (bucket("rollout", flag.key, subject) * 100 >= Math.min(100, Math.max(0, pct))) return def;
-    let at = bucket("variant", flag.key, subject) * total;
+    if (!hashId || bucket("rollout", flag.key, hashId) * 100 >= Math.min(100, Math.max(0, pct)))
+      return def;
+    let at = bucket("variant", flag.key, hashId) * total;
     for (const v of flag.variants) {
       if (at < v.weight) return decide(v.key, true);
       at -= v.weight;
@@ -543,6 +569,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   #personalization = false;
   #mem: WireEvent[] = [];
   #anon = uuidv7();
+  #fid: string | undefined;
   #accountId: string | undefined;
   #visitorToken: string | undefined;
   #screen: string | undefined;
@@ -625,6 +652,11 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       const saved = await this.#o.storage.getItem(AKEY);
       if (saved) this.#anon = saved;
       else await this.#o.storage.setItem(AKEY, this.#anon);
+      this.#fid = (await this.#o.storage.getItem(FKEY)) ?? undefined;
+      if (!this.#fid) {
+        this.#fid = this.#anon;
+        await this.#o.storage.setItem(FKEY, this.#fid);
+      }
       this.#personalization ||= (await this.#o.storage.getItem(PKEY)) === "1";
       // The last known config first, so the kill switch and redaction hold offline and on a cold
       // start; then the current one (a failure is reported and the cached rules stay).
@@ -656,6 +688,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       await this.#serial(() => this.#queue.clear());
       await this.#o.storage.removeItem(CKEY);
       await this.#o.storage.removeItem(AKEY);
+      await this.#o.storage.removeItem(FKEY);
+      this.#fid = undefined;
       await this.#o.storage.removeItem(PKEY);
       await this.#o.storage.removeItem(ACKEY);
       // revoke notice carries no profile data and is never stored
@@ -844,9 +878,13 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     this.#attempt = 0;
     this.#failures = 0;
     // before consent nothing was stored, so there is nothing to remove
+    this.#fid = undefined;
     if (this.#status === "granted") {
       await this.#serial(() => this.#queue.clear());
       await this.#o.storage.setItem(AKEY, this.#anon);
+      // a new person on this device: their first id is the new anonymous id
+      this.#fid = this.#anon;
+      await this.#o.storage.setItem(FKEY, this.#fid);
     }
   }
 
@@ -992,12 +1030,13 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   /**
    * Flag decision for `key`, evaluated locally (ruleset v2: ordered rules, typed values, schedule,
    * environment). Bucketed by the account id once identified, so the variant follows the person
-   * across devices (FLG-3). Fails closed to `fallback` without personalization consent.
+   * across devices (FLG-3), or by the first id the install saw with `bucket_by: first_seen_id`
+   * (AJ-68). Fails closed to `fallback` without personalization consent, except for a flag whose
+   * purpose is `necessary` (AJ-67).
    */
   async decision(key: string, opts: FlagOpts = {}): Promise<Decision> {
     const fallback = opts.fallback ?? "control";
     const miss: Decision = { variant: fallback, value: fallback, exposure: false };
-    if (!this.#canPersonalize()) return miss;
     let flags: Record<string, Flag>;
     try {
       flags = await this.#loadFlags();
@@ -1007,17 +1046,26 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     }
     const flag = flags[key];
     if (!flag) return miss;
-    const subject = this.subjectId();
+    // A `necessary` flag is operational: it needs no personalization consent (AJ-67). With no id
+    // only its fixed-variant rules and the kill switch decide; no id is created or stored for it.
+    const necessary = flag.purpose === "necessary";
+    const personalization = this.#canPersonalize();
+    if (!necessary && !personalization) return miss;
+    const held = this.#status === "granted" ? this.#anon : undefined;
+    const subject = opts.bucketId ?? this.#accountId ?? held;
     const d = evaluateWith(flag, {
       subject,
-      personalization: true,
+      personalization,
       segments: opts.segments,
       traits: opts.traits,
+      preferences: opts.preferences,
+      bucket_id: opts.bucketId ?? this.#fid,
       environment: this.#env,
       now: Date.now(),
     });
     const seen = `${key}\u0000${d.variant}\u0000${subject}`;
-    if (d.exposure && !this.#exposed.has(seen)) {
+    // a necessary flag's exposure still needs analytics consent (the SDK's consent status)
+    if (d.exposure && subject && this.#status === "granted" && !this.#exposed.has(seen)) {
       this.#exposed.add(seen);
       await this.#track("$exposure", { flag: key, variant: d.variant });
     }
