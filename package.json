@@ -31,7 +31,9 @@
     "plugin",
     "app.plugin.js",
     "app.plugin.d.ts",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "SUPPORT-MATRIX.md",
+    "STABILITY.md"
   ],
   "publishConfig": {
     "access": "public",
