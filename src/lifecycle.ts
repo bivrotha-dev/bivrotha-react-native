@@ -74,14 +74,17 @@ export function attributionFromUrl(url: string): Attrs {
  * `reachable` push rule reads): `null` clears it, for a user who switched notifications off or a
  * token that was revoked.
  */
-export async function setPushToken(
+export function setPushToken(
   client: ClientLike,
   token: string | null,
   provider: "apns" | "fcm" | "expo",
 ): Promise<void> {
-  if (!on(client, "pushToken")) return; // switched off in the remote config
-  if (token) await client.track("$push_token", { provider, token });
-  await client.track("identify", { "contact.push_token_present": token !== null && token !== "" });
+  if (!on(client, "pushToken")) return Promise.resolve(); // switched off in the remote config
+  const send = async () => {
+    if (token) await client.track("$push_token", { provider, token });
+    await client.track("identify", { "contact.push_token_present": token !== null && token !== "" });
+  };
+  return send();
 }
 
 /** A feature is on unless the remote config switched it off (or the client cannot say). */
