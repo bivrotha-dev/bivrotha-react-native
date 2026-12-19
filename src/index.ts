@@ -173,6 +173,8 @@ export interface TrackOptions extends SendOptions {
    * whatever their eventId. 1 to 256 characters.
    */
   dedupeKey?: string;
+  /** Where this event happened (`context.surface`), in place of the host's (`app` on a phone). */
+  surface?: string;
 }
 /** Arguments of `track` checked against the event map; attributes are optional when all fields are. */
 export type TrackArgs<E extends EventMap> = {
@@ -220,7 +222,7 @@ export interface SdkError {
 
 /** What the host app's native modules know about the app and the device. */
 export interface HostInfo {
-  /** `Platform.OS`: "ios" or "android" (another value sends surface "other"). */
+  /** `Platform.OS`: "ios" or "android" (the app sends surface "app" whatever the OS; `os` says which). */
   os: string;
   /** `Platform.Version`, as text. */
   osVersion?: string;
@@ -415,7 +417,7 @@ export interface WireEvent {
   context: {
     locale?: string;
     timezone?: string;
-    surface?: "ios" | "android" | "other";
+    surface?: string;
     sessionId?: string;
     app?: {
       name?: string;
@@ -656,6 +658,8 @@ export interface RecommendRequest {
   consent?: { purposes: string[] };
   itemId?: string;
   segmentId?: string;
+  /** Where the answer is shown (MK-86): the word of `context.surface`, for example `app`. */
+  surface?: string;
   candidateIds?: string[];
   /** Re-rank with attributes: brand, size, category, price (number or {amount, currency}) and any other attribute. */
   candidates?: Array<{
@@ -2089,10 +2093,19 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   }
 
   /** Re-ranks candidate item ids for this user (`candidateIds` mode); [] without personalization. */
-  async recommend(o: { candidateIds: string[]; limit?: number }): Promise<RecItem[]> {
+  async recommend(o: {
+    candidateIds: string[];
+    limit?: number;
+    surface?: string;
+  }): Promise<RecItem[]> {
     if (!this.#canPersonalize()) return [];
-    return (await this.recommendations({ candidateIds: o.candidateIds, limit: o.limit ?? 6 }))
-      .items;
+    return (
+      await this.recommendations({
+        candidateIds: o.candidateIds,
+        limit: o.limit ?? 6,
+        surface: o.surface,
+      })
+    ).items;
   }
 
   /**
@@ -2453,6 +2466,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     const tz = Intl.DateTimeFormat?.().resolvedOptions?.().timeZone;
     if (tz) context.timezone = tz;
     Object.assign(context, hostContext(this.#o.host));
+    if (to?.surface) context.surface = to.surface;
     if (this.#networkType) context.network = { type: this.#networkType };
     // the revoke notice carries no profile data: no session, no group
     const extra: Attrs = {};
@@ -2500,7 +2514,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
 function hostContext(h: HostInfo | undefined): Partial<WireEvent["context"]> {
   if (!h) return {};
   const out: Partial<WireEvent["context"]> = {
-    surface: h.os === "ios" || h.os === "android" ? h.os : "other",
+    surface: "app",
   };
   const app = {
     ...(h.appName ? { name: h.appName } : {}),

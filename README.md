@@ -436,4 +436,5 @@ exported symbol has no release.
 | `TrackOptions` | `groupId` | 0.5.0 |
 | `TrackOptions` | `schemaVersion` | 0.5.0 |
 | `TrackOptions` | `dedupeKey` | ? |
+| `TrackOptions` | `surface` | ? |
 <!-- since:options:end -->
