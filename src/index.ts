@@ -394,7 +394,7 @@ export interface RecItem {
   /** Re-rank with `personalWeight` or `candidates[].score`: the two sides of the blend, each 0..1. */
   scores?: { caller: number; personal: number };
   /** "Because you viewed X": `code` (trending, similar, ...), `text`, anchor `itemId`. */
-  reason?: { code?: string; text?: string; itemId?: string };
+  reason?: { code?: RecommendReasonCode; text?: string; itemId?: string };
   /** Provenance of the reason: first_party, profile_interests or catalog. */
   source?: "first_party" | "profile_interests" | "catalog";
   asOf?: string;
@@ -402,11 +402,72 @@ export interface RecItem {
   fields?: Record<string, unknown>;
 }
 
+/**
+ * Every `reason.code`: a closed list (a new strategy adds a value, an additive change). Translate
+ * from the code, not from `reason.text`. `interests` is for_you's code, `interest` the re-rank's.
+ */
+export type RecommendReasonCode =
+  | "interests"
+  | "viewed_together"
+  | "bought_together"
+  | "similar"
+  | "trending"
+  | "popular"
+  | "popular_in_segment"
+  | "new_for_you"
+  | "recently_viewed"
+  | "back_in_stock"
+  | "price_dropped"
+  | "newest"
+  | "lookalike"
+  | "pinned"
+  | "candidate"
+  | "stated_preference"
+  | "interest";
+
+/** A catalog field `fields` may select; `price` brings `previousPrice` and `currency` with it. */
+export type RecommendField =
+  | "title"
+  | "url"
+  | "image"
+  | "price"
+  | "previousPrice"
+  | "currency"
+  | "brand"
+  | "category"
+  | "attributes"
+  | "available"
+  | "stock"
+  | "owner"
+  | "locale"
+  | "updatedAt";
+
+/** Answered with every item whatever `fields` selects. */
+export type RecommendAlwaysField =
+  | "id"
+  | "itemId"
+  | "score"
+  | "relevance"
+  | "scores"
+  | "reason"
+  | "source"
+  | "asOf";
+
 /** The one recommend body (docs/recommendations.md). Every field is optional. */
 export interface RecommendRequest {
   slot?: string;
   catalog?: string;
+  /** for_you, similar, bought_together, viewed_together, trending, new_for_you, recently_viewed,
+   * popular_in_segment, back_in_stock, price_dropped, popular, newest, lookalike (kebab case accepted). */
   strategy?: string;
+  /**
+   * Lookalike strategy only: the first request and session (referrer, utm {source, medium,
+   * campaign}, userAgent, landingUrl, localHour 0-23, events). Required for a visitor with no
+   * subject; ignored by every other strategy. An invalid value answers 400 by field path.
+   */
+  context?: Record<string, unknown>;
+  /** Lookalike strategy only: the banner state, `{ purposes: ["personalization_site"] }`. Never grants network use or the request purpose. */
+  consent?: { purposes: string[] };
   itemId?: string;
   segmentId?: string;
   candidateIds?: string[];
@@ -445,7 +506,12 @@ export interface RecommendRequest {
   /** 1 to 100; up to 1000 in re-rank mode (`candidateIds` or `candidates`). */
   limit?: number;
   purpose?: string;
-  fields?: string[];
+  /**
+   * Catalog fields to return per item (at most 32; an unknown name answers 400 naming `fields[n]`).
+   * `price` brings `previousPrice` and `currency`; `available` comes with `price`, `stock` or when
+   * named; `updatedAt` only when named. `RecommendAlwaysField` names are always returned.
+   */
+  fields?: Array<RecommendField | RecommendAlwaysField>;
 }
 
 /** The recommend response. Send `recId` with recommendation_shown / clicked / converted. */
@@ -454,7 +520,7 @@ export interface Recommendations {
   strategy?: string;
   /** The experiment arm that produced the list, when the slot runs an experiment. */
   variant?: string;
-  /** Why the list is not personal: no_subject, no_consent, cold_start, unknown_item, engine_unavailable or empty_catalog. */
+  /** Why the list is not personal: no_subject, no_consent, cold_start, unknown_item, engine_unavailable or empty_catalog; for lookalike also insufficient_support, index_building or not_configured. */
   fallback?: string;
   /** False when the list was built without the person's profile (no consent, or no signal). */
   personalized?: boolean;
