@@ -8,8 +8,11 @@ import {
   rejectReason,
   versionKilled,
 } from "./rules.js";
+import { opOf, type RequestInfo, type ResponseInfo, sentIds } from "./request-hooks.js";
 import type { Storage } from "./storage.js";
 import { eventTraceparent } from "./trace.js";
+
+export type { RequestInfo, ResponseInfo } from "./request-hooks.js";
 
 // Zero-dependency mobile client. React Native supplies fetch; persistence is any
 // AsyncStorage-shaped object (see ./storage for the adapters); the queue layout is in ./queue.
@@ -133,6 +136,8 @@ export interface SdkError {
   status?: number;
   /** The edge's `error` code of a rejected batch (for example `too_large`). */
   code?: string;
+  /** The request id of the failed call: the edge's answer, else the id this client sent. */
+  requestId?: string;
 }
 
 /** What the host app's native modules know about the app and the device. */
@@ -244,7 +249,17 @@ export interface Options {
    */
   remoteConfig?: boolean;
   locale?: string;
+  /** The fetch every request goes through (a test double, an instrumented fetch). Default: the global fetch. */
   fetch?: typeof fetch;
+  /** Called before each request. A throwing hook is reported to `onError` as kind `hook`. */
+  onRequest?: (r: RequestInfo) => void;
+  /** Called after each answer (status 0 on a network error), once per attempt. */
+  onResponse?: (r: ResponseInfo) => void;
+  /**
+   * Makes the id sent as `X-Request-Id` on every call (default: a UUIDv7). The edge keeps a safe id:
+   * 8-128 of A-Z a-z 0-9 . _ : -
+   */
+  requestId?: () => string;
   now?: () => number;
   /**
    * Shared-device protection (ID-4): at most this many accounts are linked to one anonymous id.
@@ -742,6 +757,8 @@ export class BivrothaError extends Error {
     readonly code?: string,
     readonly body?: unknown,
     waitSeconds = 0,
+    /** The id of the failed call: the body's `requestId`, else the X-Request-Id answer header, else the id sent. */
+    readonly requestId?: string,
   ) {
     super(message);
     this.name = "BivrothaError";
@@ -756,12 +773,16 @@ export class BivrothaError extends Error {
 async function toError(res: Response, what: string): Promise<BivrothaError> {
   const body = await res.json().catch(() => undefined);
   const code = (body as { error?: unknown } | undefined)?.error;
+  const rid = [(body as { requestId?: unknown } | undefined)?.requestId]
+    .concat(res.headers?.get?.("x-request-id"), sentIds.get(res))
+    .find((x) => typeof x === "string" && x);
   return new BivrothaError(
     `${what}: status ${res.status}`,
     res.status,
     typeof code === "string" ? code : undefined,
     body,
     retryAfterMs(res, Date.now()) / 1000,
+    rid as string | undefined,
   );
 }
 
@@ -873,6 +894,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       err.status = error.status;
       if (error.code !== undefined) err.code = error.code;
     }
+    const rid = (error as { requestId?: unknown } | null | undefined)?.requestId;
+    if (typeof rid === "string" && rid) err.requestId = rid;
     try {
       this.#o.onError?.(err);
     } catch (e) {
@@ -1585,7 +1608,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
           body: JSON.stringify({ ids: ids.slice(0, 100) }),
         },
       );
-      if (!res.ok) throw new Error(`messages: status ${res.status}`);
+      if (!res.ok) return failed(res, "messages");
       return ((await res.json()) as { read?: number }).read ?? 0;
     },
   };
@@ -1611,7 +1634,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
           }
         : { method, headers: this.#visitorHeaders() },
     );
-    if (!res.ok) throw new Error(`preferences: status ${res.status}`);
+    if (!res.ok) return failed(res, "preferences");
     return (await res.json()) as Record<string, unknown>;
   }
 
@@ -1637,7 +1660,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     const res = await this.#fetch(`${this.#base()}${path}`, {
       headers: this.#visitorHeaders(),
     });
-    if (!res.ok) throw new Error(`${path.split("?")[0]}: status ${res.status}`);
+    if (!res.ok) return failed(res, path.split("?")[0] ?? path);
     return res.json();
   }
 
@@ -1655,24 +1678,79 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ events, sentAt }),
       },
+      this.#failures,
     );
   }
 
-  /** Every request goes through here: aborted after requestTimeoutMs. */
-  async #fetch(url: string, init: RequestInit = {}): Promise<Response> {
+  /**
+   * Every request goes through here: aborted after requestTimeoutMs, stamped with a request id
+   * (`X-Request-Id`) and reported to onRequest / onResponse. `attempt` is 0 for a first try.
+   */
+  async #fetch(url: string, init: RequestInit = {}, attempt = 0): Promise<Response> {
     const ctl = new AbortController();
     const t = setTimeout(() => ctl.abort(), this.#o.requestTimeoutMs ?? 10_000);
+    let id: string;
     try {
-      const headers = this.#o.test
-        ? { ...(init.headers as Record<string, string> | undefined), "x-bivrotha-test": "1" }
-        : init.headers;
-      return await (this.#o.fetch ?? fetch)(url, {
-        ...init,
-        ...(headers ? { headers } : {}),
-        signal: ctl.signal,
-      });
+      id = (this.#o.requestId ?? uuidv7)();
+    } catch {
+      id = uuidv7();
+    }
+    const headers: Record<string, string> = {
+      ...(init.headers as Record<string, string> | undefined),
+      "X-Request-Id": id,
+      ...(this.#o.test ? { "x-bivrotha-test": "1" } : {}),
+    };
+    const method = init.method ?? "GET";
+    let path = url;
+    try {
+      path = new URL(url).pathname;
+    } catch {
+      // a relative endpoint: the url is the path
+    }
+    const info: RequestInfo = {
+      op: opOf(path),
+      method,
+      url,
+      path,
+      attempt,
+      requestId: id,
+      client: "edge",
+      ...(typeof init.body === "string" ? { bytes: byteLength(init.body) } : {}),
+    };
+    this.#hook(this.#o.onRequest, info);
+    const t0 = Date.now();
+    const answer = (status: number, requestId: string, error?: unknown): ResponseInfo => ({
+      ...info,
+      requestId,
+      status,
+      durationMs: Date.now() - t0,
+      ok: status >= 200 && status < 300,
+      // only the batch is retried by the client itself
+      willRetry:
+        info.op === "batch" &&
+        (status === 0 || status === 408 || status === 429 || status >= 500) &&
+        (this.#retry.maxRetries <= 0 || attempt + 1 < this.#retry.maxRetries),
+      ...(error === undefined ? {} : { error }),
+    });
+    try {
+      const res = await (this.#o.fetch ?? fetch)(url, { ...init, headers, signal: ctl.signal });
+      sentIds.set(res, id);
+      this.#hook(this.#o.onResponse, answer(res.status, res.headers?.get?.("x-request-id") || id));
+      return res;
+    } catch (e) {
+      if (e && typeof e === "object") Object.assign(e, { requestId: id });
+      this.#hook(this.#o.onResponse, answer(0, id, e));
+      throw e;
     } finally {
       clearTimeout(t);
+    }
+  }
+
+  #hook<T>(f: ((r: T) => void) | undefined, r: T): void {
+    try {
+      f?.(r);
+    } catch (e) {
+      this.#report("hook", e);
     }
   }
 

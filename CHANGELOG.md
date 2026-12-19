@@ -6,6 +6,10 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- Options `onRequest`, `onResponse` and `requestId` (DX-18, DX-92): every request carries an
+  `X-Request-Id` (default a UUIDv7) and reports to the hooks; `BivrothaError.requestId` and `onError`'s
+  `requestId` carry the body's id, else the answer header's, else the one sent. Types `RequestInfo`
+  and `ResponseInfo`.
 - `routeTemplate(segments)` and `segmentScreenTracker(client)`: Expo Router screens by route template.
   A resolved-looking screen name is marked `screen_unresolved` and warned about in `__DEV__`.
 - Remote `features` switches (`lifecycle`, `deepLinks`, `screens`, `pushToken`, `flags`,
