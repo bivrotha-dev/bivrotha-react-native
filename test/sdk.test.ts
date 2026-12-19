@@ -411,10 +411,12 @@ it.each((whole as unknown as { recommend: { cases: LookalikeCase[] } }).recommen
     });
     await bv.setConsent("granted");
     const r = await bv.recommendations(c.call.body as never);
-    const want = c.result as { recId: string; items: { id: string }[]; removed: unknown };
+    const want = c.result as { items: { id: string }[] } & Record<string, unknown>;
     expect(r.recId).toBe(want.recId);
     expect(r.items.map((i) => i.id)).toEqual(want.items.map((i) => i.id));
     expect(r.removed).toEqual(want.removed);
+    for (const k of ["strategy", "variant", "fallback", "personalized"] as const)
+      expect(r[k], k).toEqual(want[k]);
     expect(seen).toEqual([c.request]);
   },
 );
