@@ -304,6 +304,12 @@ export interface WireEvent {
   /** The group the event is about (`track` option or the `groupId` option). */
   groupId?: string;
   attributes: Attrs;
+  /**
+   * Your sequence number for this event within one subject (EV-26): a non-negative whole number
+   * that grows with each event you send for that subject. When two writes of one trait carry one,
+   * the higher wins whatever their `occurredAt`. Never set by the SDK; a `beforeSend` hook can add it.
+   */
+  seq?: number;
   provenance: { sdk: string; sdkVersion: string };
   /** W3C trace context of the request the event happened in; kept beside the receipt, not in the event. */
   traceparent?: string;
