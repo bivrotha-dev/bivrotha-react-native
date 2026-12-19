@@ -355,6 +355,12 @@ export interface Decision {
   value: unknown;
   /** True only for a random assignment: one `$exposure` event is due. */
   exposure: boolean;
+  /**
+   * What decided (AJ-71): the matched rule's `id` (`rule_<n>` for a rule saved without one, n
+   * counting from 0) or `fallthrough`; absent when the default was served before any rule applied.
+   * Sent in `$exposure` as `rule_id`.
+   */
+  rule_id?: string;
 }
 export interface EvalContext {
   /** Account id once known (sticky across devices), else the anonymous id. */
@@ -373,6 +379,11 @@ export interface EvalContext {
 }
 
 export interface FlagOpts {
+  /**
+   * Send the `$exposure` event for a random assignment (default true). `false` reads the variant
+   * without recording that the person saw it; call `exposed(key)` where it is shown.
+   */
+  exposure?: boolean;
   segments?: string[];
   /** Person attributes for `trait.<name>` rule conditions. */
   traits?: Record<string, unknown>;
@@ -643,10 +654,11 @@ export function matches(c: Condition, ctx: EvalContext): boolean {
 
 /** Pure local evaluation of ruleset v2; mirrors the engine so server and SDK agree. */
 export function evaluateWith(flag: Flag, ctx: EvalContext): Decision {
-  const decide = (variant: string, exposure: boolean): Decision => ({
+  const decide = (variant: string, exposure: boolean, rule_id?: string): Decision => ({
     variant,
     value: variantValue(flag, variant),
     exposure,
+    ...(rule_id !== undefined && { rule_id }),
   });
   const def = decide(flag.default_variant, false);
   const total = flag.variants.reduce((s, v) => s + v.weight, 0);
@@ -663,22 +675,26 @@ export function evaluateWith(flag: Flag, ctx: EvalContext): Decision {
     const end = flag.end_at ? Date.parse(flag.end_at) : Number.NaN;
     if (ctx.now < start || ctx.now >= end) return def; // NaN compares false: no bound
   }
-  const split = (pct: number): Decision => {
+  const split = (pct: number, rule: string): Decision => {
     if (!hashId || bucket("rollout", flag.key, hashId) * 100 >= Math.min(100, Math.max(0, pct)))
       return def;
     let at = bucket("variant", flag.key, hashId) * total;
     for (const v of flag.variants) {
-      if (at < v.weight) return decide(v.key, true);
+      if (at < v.weight) return decide(v.key, true, rule);
       at -= v.weight;
     }
     return def;
   };
-  for (const r of flag.rules ?? []) {
-    if ((r.conditions ?? []).every((c) => matches(c, ctx)))
-      return r.variant !== undefined ? decide(r.variant, false) : split(r.rollout_pct ?? 100);
+  for (const [i, r] of (flag.rules ?? []).entries()) {
+    if ((r.conditions ?? []).every((c) => matches(c, ctx))) {
+      const id = r.id ?? `rule_${i}`;
+      return r.variant !== undefined
+        ? decide(r.variant, false, id)
+        : split(r.rollout_pct ?? 100, id);
+    }
   }
   if (flag.audience && !(ctx.segments ?? []).includes(flag.audience)) return def;
-  return split(flag.rollout_pct ?? 100);
+  return split(flag.rollout_pct ?? 100, "fallthrough");
 }
 
 /** v1 signature kept for callers; `more` adds traits, environment and clock (ruleset v2). */
@@ -1317,24 +1333,42 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    * purpose is `necessary` (AJ-67).
    */
   async decision(key: string, opts: FlagOpts = {}): Promise<Decision> {
+    return (await this.#evaluate(key, opts, opts.exposure !== false)).decision;
+  }
+
+  /**
+   * Records the exposure of `key` now (AJ-71): the person has just been shown the variant. Pair it
+   * with `variant(key, { exposure: false })` read earlier. Re-evaluates locally and sends one
+   * `$exposure` when the decision is a random assignment, once per flag, variant and subject for
+   * this install's session, with the consent checks of `variant()`. Resolves true when it was sent.
+   */
+  async exposed(key: string, opts: Omit<FlagOpts, "exposure"> = {}): Promise<boolean> {
+    return (await this.#evaluate(key, opts, true)).sent;
+  }
+
+  async #evaluate(
+    key: string,
+    opts: FlagOpts,
+    expose: boolean,
+  ): Promise<{ decision: Decision; sent: boolean }> {
     const fallback = opts.fallback ?? "control";
-    const miss: Decision = { variant: fallback, value: fallback, exposure: false };
+    const none = { decision: { variant: fallback, value: fallback, exposure: false }, sent: false };
     await this.#init;
-    if (!this.feature("flags")) return miss;
+    if (!this.feature("flags")) return none;
     let flags: Record<string, Flag>;
     try {
       flags = await this.#loadFlags();
     } catch (e) {
       this.#report("flags", e);
-      return miss; // a flag read must never crash the app
+      return none; // a flag read must never crash the app
     }
     const flag = flags[key];
-    if (!flag) return miss;
+    if (!flag) return none;
     // A `necessary` flag is operational: it needs no personalization consent (AJ-67). With no id
     // only its fixed-variant rules and the kill switch decide; no id is created or stored for it.
     const necessary = flag.purpose === "necessary";
     const personalization = this.#canPersonalize();
-    if (!necessary && !personalization) return miss;
+    if (!necessary && !personalization) return none;
     const held = this.#status === "granted" ? this.#anon : undefined;
     const subject = opts.bucketId ?? this.#accountId ?? held;
     const d = evaluateWith(flag, {
@@ -1347,13 +1381,31 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       environment: this.#env,
       now: Date.now(),
     });
-    const seen = `${key}\u0000${d.variant}\u0000${subject}`;
+    const by = flag.bucket_by ?? "subject";
+    const bucketId = by === "subject" ? subject : opts.bucketId || this.#fid || subject;
+    const seen = `${key}\u0000${d.variant}\u0000${bucketId}`;
+    let sent = false;
     // a necessary flag's exposure still needs analytics consent (the SDK's consent status)
-    if (d.exposure && subject && this.#status === "granted" && !this.#exposed.has(seen)) {
+    if (
+      expose &&
+      d.exposure &&
+      subject &&
+      this.#status === "granted" &&
+      !this.#exposed.has(seen)
+    ) {
       this.#exposed.add(seen);
-      await this.#track("$exposure", { flag: key, variant: d.variant });
+      await this.#track("$exposure", {
+        flag: key,
+        variant: d.variant,
+        ...(d.rule_id !== undefined && { rule_id: d.rule_id }),
+        ...(by.startsWith("group:") && !!bucketId && {
+          group_kind: by.slice(6),
+          group_id: bucketId,
+        }),
+      });
+      sent = true;
     }
-    return d;
+    return { decision: d, sent };
   }
 
   /** Variant key for `key`; see decision(). Key and variant are checked against `Register["flags"]`. */

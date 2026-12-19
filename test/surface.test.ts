@@ -85,6 +85,35 @@ describe("personalization surface", () => {
     expect(exposures).toHaveLength(1);
   });
 
+  it("exposure: false reads without an event; exposed() sends one with the rule id (AJ-71)", async () => {
+    const e = edge({ "/v1/flags": { flags: [FLAG] } });
+    const c = new Bivrotha({
+      propertyKey: "pk",
+      storage: mem(),
+      fetch: e.f,
+      endpoint: "https://e",
+      batchSize: 1,
+    });
+    await c.setConsent("granted");
+    await c.setPersonalization(true);
+    const sent = () =>
+      e.calls
+        .filter((x) => x.url.includes("/v1/batch"))
+        .flatMap((x) => (x.body as { events: { eventName: string; attributes: object }[] }).events)
+        .filter((ev) => ev.eventName === "$exposure");
+    expect(await c.variant("checkout", { exposure: false })).toBe("treatment");
+    expect(sent()).toHaveLength(0);
+    expect(await c.exposed("checkout")).toBe(true);
+    expect(await c.exposed("checkout")).toBe(false);
+    expect(await c.exposed("missing")).toBe(false);
+    expect(sent()).toHaveLength(1);
+    expect(sent()[0]?.attributes).toMatchObject({
+      flag: "checkout",
+      variant: "treatment",
+      rule_id: "fallthrough",
+    });
+  });
+
   it("serves rule variants and typed values (ruleset v2)", async () => {
     const flag = {
       ...FLAG,
