@@ -28,6 +28,11 @@ export interface RemoteConfig {
   maxAccountsPerDevice?: number;
   /** The property's session timeout in seconds (event policy, 60 to 86400). Absent: 1800. */
   sessionTimeoutSeconds?: number;
+  /**
+   * Feature switches (lifecycle, screens, deepLinks, pushToken, flags, messages, recommendations).
+   * `false` turns a feature off without a store release; a missing key leaves it on.
+   */
+  features?: Record<string, boolean>;
   /** Browser-only keys; carried as received. */
   autocapture?: unknown;
   plugins?: unknown;
@@ -135,6 +140,7 @@ export function parseConfig(doc: unknown): RemoteConfig {
     sampling,
     batch,
     purposes,
+    features,
     ...rest
   } = doc;
   const out: RemoteConfig = {};
@@ -163,6 +169,11 @@ export function parseConfig(doc: unknown): RemoteConfig {
     out.batch = {};
     if (size !== undefined && size >= 1) out.batch.size = Math.floor(size);
     if (intervalMs !== undefined && intervalMs >= 0) out.batch.intervalMs = intervalMs;
+  }
+  if (isObj(features)) {
+    out.features = {};
+    for (const [name, on] of Object.entries(features))
+      if (typeof on === "boolean") out.features[name] = on;
   }
   if (isObj(purposes)) {
     out.purposes = {};

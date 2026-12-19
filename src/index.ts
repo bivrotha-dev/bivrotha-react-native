@@ -230,6 +230,21 @@ export interface Options {
    * per event. An invalid value is not sent.
    */
   traceparent?: () => string | undefined;
+  /**
+   * The consent state the app already holds (read from its own consent store). The client starts
+   * in it: `track()` calls made right after the constructor wait for it to be applied, so there is
+   * no race with an `await setConsent()`. The SDK never asks the OS for a permission.
+   */
+  consent?: ConsentStatus;
+  /** Whether the personalization purpose is already granted (see `consent`). Default false. */
+  personalization?: boolean;
+  /**
+   * Oldest event, in ms, still sent. Default 30 days, the edge's own limit (`maxEventAgeSeconds`
+   * of GET /v1/limits); older queued events are dropped at flush (the edge refuses them as
+   * `max_age`) and counted in `droppedExpired`. History older than that goes through POST
+   * /v1/import from your server.
+   */
+  maxEventAgeMs?: number;
 }
 
 export interface WireEvent {
@@ -439,6 +454,11 @@ const CKEY = "bvr_cfg";
 const AKEY = "bvr_aid";
 const PKEY = "bvr_pz";
 const ACKEY = "bvr_acc";
+/** The edge refuses a live event older than this (normalize.go `max_age`); the default of GET /v1/limits. */
+const DEFAULT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+/** A screen name that holds a UUID or a run of 6+ digits is a resolved path, not a template. */
+const RESOLVED_SCREEN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d{6,}/i;
+declare const __DEV__: boolean | undefined;
 
 function rand16(): Uint8Array {
   const b = new Uint8Array(16);
@@ -673,12 +693,18 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   #session = { id: "", at: 0 };
   #networkType: NetworkType | undefined;
   #campaign: NonNullable<WireEvent["context"]["campaign"]> | undefined;
+  /** Applies `Options.consent` (storage reads); every call that needs the consent state awaits it. */
+  #init: Promise<void> = Promise.resolve();
+  #maxAgeMs: number;
+  #droppedExpired = 0;
 
   constructor(o: Options) {
     this.#o = o;
     this.#log = makeLogger(o);
     this.#retry = { maxRetries: 10, baseDelayMs: 1000, maxDelayMs: 60_000, ...o.retry };
     this.#proxy = o.proxy === undefined ? undefined : proxyEndpoint(o.proxy);
+    this.#maxAgeMs = o.maxEventAgeMs ?? DEFAULT_MAX_AGE_MS;
+    this.#personalization = o.personalization === true;
     this.#queue = new Queue(
       o.storage,
       () => this.#batchSize(),
@@ -689,6 +715,27 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
           events,
         ),
     );
+    if (o.consent !== undefined && o.consent !== "unknown") {
+      this.#init = this.setConsent(o.consent).catch((e: unknown) => this.#report("send", e));
+    }
+  }
+
+  /** Resolves once the consent state given in the options has been applied (at once without it). */
+  ready(): Promise<void> {
+    return this.#init;
+  }
+
+  /** Events dropped at flush because they were older than the edge accepts. */
+  get droppedExpired(): number {
+    return this.#droppedExpired;
+  }
+
+  /**
+   * Whether a feature is on: false only when the remote config (sdk-config `features`) switched it
+   * off. Lifecycle, screens, deepLinks, pushToken, flags, messages and recommendations are read here.
+   */
+  feature(name: string): boolean {
+    return this.#cfg.features?.[name] !== false;
   }
 
   /** Edge base URL: the proxy, else the remote `endpoint` (regional host), else the option. */
@@ -757,7 +804,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       }
       this.#mem = [];
       await this.#serial(() => this.#queue.push(pending, this.#o.maxQueue ?? 500));
-      await this.flush();
+      await this.#flush();
     } else if (s !== "granted" && was === "granted") {
       this.#mem = [];
       this.#personalization = false;
@@ -796,6 +843,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   }
 
   async #track(name: string, attrs: Attrs = {}, to?: TrackOptions): Promise<void> {
+    await this.#init;
     if (this.#status === "denied" || this.#destroyed) return;
     if (this.#cfg.enabled === false) return; // remote kill switch: not even held
     const made = this.#make(name, attrs, to);
@@ -857,11 +905,22 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
 
   /** Records a screen view (attributes.screen, plus the previous screen as attributes.from). */
   async screen(name: string, attrs: Attrs = {}): Promise<void> {
+    await this.#init;
+    if (!this.feature("screens")) return;
     const from = this.#screen;
     this.#screen = name;
+    const extra: Attrs = { ...attrs };
+    if (RESOLVED_SCREEN.test(name)) {
+      // still sent, so nothing is lost, but marked: a screen per user or per item is unusable in reports
+      extra.screen_unresolved = true;
+      if (typeof __DEV__ !== "undefined" && __DEV__)
+        this.#log.warn(
+          `screen "${name}" looks like a resolved path; name the route template instead (for example "/listing/[id]", see routeTemplate())`,
+        );
+    }
     await this.#track(
       "screen_view",
-      from ? { screen: name, from, ...attrs } : { screen: name, ...attrs },
+      from ? { screen: name, from, ...extra } : { screen: name, ...extra },
     );
   }
 
@@ -1037,6 +1096,12 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    * (setOnline(false)). A 408, 429 or 5xx is retried with backoff; see `retry`.
    */
   async flush(): Promise<void> {
+    await this.#init;
+    return this.#flush();
+  }
+
+  /** flush() without waiting for the constructor's consent (setConsent itself runs it). */
+  async #flush(): Promise<void> {
     if (this.#status !== "granted" || this.#destroyed) return;
     while (this.#flushing) await this.#flushing;
     this.#disarm();
@@ -1052,14 +1117,25 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       // after every track() already queued
       const batch: Batch | null = await this.#serial(() => this.#queue.head());
       if (!batch) return;
+      // The edge refuses events older than its max age as `max_age`, a permanent 4xx: send the
+      // rest, and count these once the batch leaves the queue (a failed send keeps it, and they
+      // would be counted again).
+      const now = this.#o.now?.() ?? Date.now();
+      const fresh = batch.events.filter((e) => now - Date.parse(e.occurredAt) <= this.#maxAgeMs);
+      const stale = batch.events.length - fresh.length;
       const done = async (): Promise<void> => {
         await this.#serial(() => this.#queue.drop(batch));
+        this.#droppedExpired += stale;
         this.#attempt = 0;
         this.#failures = 0;
       };
+      if (fresh.length === 0) {
+        await done();
+        continue;
+      }
       let res: Response;
       try {
-        res = await this.#post(batch.events);
+        res = await this.#post(fresh);
       } catch (e) {
         // offline or timed out: kept on disk, and not counted toward retry.maxRetries
         this.#log.info("send failed, will retry", e);
@@ -1113,7 +1189,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   async decision(key: string, opts: FlagOpts = {}): Promise<Decision> {
     const fallback = opts.fallback ?? "control";
     const miss: Decision = { variant: fallback, value: fallback, exposure: false };
-    if (!this.#canPersonalize()) return miss;
+    await this.#init;
+    if (!this.#canPersonalize() || !this.feature("flags")) return miss;
     let flags: Record<string, Flag>;
     try {
       flags = await this.#loadFlags();
@@ -1219,7 +1296,9 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    * non-personally (trending, then popular).
    */
   async recommendations(q: RecommendRequest = {}): Promise<Recommendations> {
+    await this.#init;
     if (this.#status !== "granted") return { fallback: "no_consent", items: [] };
+    if (!this.feature("recommendations")) return { fallback: "feature_disabled", items: [] };
     const body: Record<string, unknown> = { ...q };
     if (this.#personalization) body.subject = this.subjectId();
     for (const k of Object.keys(body)) if (body[k] === undefined) delete body[k];
@@ -1336,7 +1415,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    */
   readonly messages = {
     list: async (o: { limit?: number } = {}): Promise<Record<string, unknown>[]> => {
-      if (this.#status !== "granted") return [];
+      await this.#init;
+      if (this.#status !== "granted" || !this.feature("messages")) return [];
       const lim = o.limit ? `&limit=${o.limit}` : "";
       const j = (await this.#get(
         `${this.#msgPath()}?k=${encodeURIComponent(this.#o.propertyKey)}${lim}`,
@@ -1344,7 +1424,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       return j.messages ?? [];
     },
     markRead: async (ids: string[]): Promise<number> => {
-      if (this.#status !== "granted" || ids.length === 0) return 0;
+      await this.#init;
+      if (this.#status !== "granted" || ids.length === 0 || !this.feature("messages")) return 0;
       const res = await this.#fetch(
         `${this.#base()}${this.#msgPath()}/read?k=${encodeURIComponent(this.#o.propertyKey)}`,
         {
@@ -1405,13 +1486,19 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     return res.json();
   }
 
+  /**
+   * `sentAt` is the device clock now, stamped here when the batch leaves and never when an event
+   * was queued: the edge moves each event's occurredAt by (its clock - sentAt), so an event held
+   * offline for a week keeps its time and a wrong device clock is corrected.
+   */
   #post(events: WireEvent[]): Promise<Response> {
+    const sentAt = new Date(this.#o.now?.() ?? Date.now()).toISOString();
     return this.#fetch(
       `${this.#base()}${ROUTES.batch}?k=${encodeURIComponent(this.#o.propertyKey)}`,
       {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ events }),
+        body: JSON.stringify({ events, sentAt }),
       },
     );
   }
@@ -1565,7 +1652,14 @@ function networkTypeOf(t: string | null | undefined): NetworkType | undefined {
 }
 
 export type { AppStateLike, ClientLike, LinkingLike, NetInfoLike } from "./lifecycle";
-export { attachLifecycle, attributionFromUrl, screenTracker, setPushToken } from "./lifecycle";
+export {
+  attachLifecycle,
+  attributionFromUrl,
+  routeTemplate,
+  screenTracker,
+  segmentScreenTracker,
+  setPushToken,
+} from "./lifecycle";
 export type { RemoteConfig } from "./rules";
 export { globMatch, parseConfig, redact, rejectReason, unit, versionKilled } from "./rules";
 export type { KeyValueLike, SqlDatabaseLike, Storage } from "./storage";
