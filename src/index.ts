@@ -2037,6 +2037,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     o: {
       subject?: { anonymousId?: string; accountId?: string } | null;
       consent?: { purposes: string[] } | null;
+      /** `site` (default), `network` or `auto` (site first, network when the site has too little support). */
       scope?: "site" | "network" | "auto";
       outcomes?: string[];
       explain?: boolean;
