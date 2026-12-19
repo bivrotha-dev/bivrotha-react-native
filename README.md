@@ -330,4 +330,4 @@ an init option only: there is no environment variable on a device. See
 
 - Feature support across every SDK: [SDK support matrix](SUPPORT-MATRIX.md). Every SDK runs the one shared conformance file (`sdk/conformance.json`, `testdata/conformance.json` in this repo): consent gating, batching, scheduled flush and backoff retry (cases tagged `requires: ["timer"]`), remote rules, UUIDv7 ids, purposes. The same cases run against any client with the [conformance kit](https://bivrotha.com/docs/sdk-conformance).
 - Versioning: semver. Before 1.0 a minor release may change the API and says so in `CHANGELOG.md`; see the [stability promise](STABILITY.md).
-- This repository is a read-only mirror of the SDK in the Bivrotha monorepo. Open issues here; changes land upstream and sync automatically.
+- This repository is a read-only mirror of the SDK in the Bivrotha monorepo. Open issues [here](https://github.com/bivrotha-dev/bivrotha-react-native/issues/new?template=sdk.yml); changes land upstream and sync automatically.
