@@ -20,7 +20,7 @@ export class RecommendationFeed<E extends EventMap = RegisteredEvents> {
   recId: string | undefined;
   strategy: string | undefined;
   variant: string | undefined;
-  /** The answer's own `slot`, else the request's. */
+  /** The request's `slot` (the recommend response carries none). */
   slot: string | undefined;
   fallback: string | undefined;
   personalized: boolean | undefined;
