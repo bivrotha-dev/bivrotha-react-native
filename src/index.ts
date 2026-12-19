@@ -1,5 +1,5 @@
 import { type Batch, byteLength, Queue } from "./queue";
-import { ROUTES } from "./routes.gen";
+import { REGIONS, ROUTES } from "./routes.gen";
 import {
   globMatch,
   parseConfig,
@@ -101,6 +101,8 @@ export interface Options {
   visitorToken?: string;
   /** Edge base URL. Default https://edge.bivrotha.com. A remote `endpoint` (regional host) wins. */
   endpoint?: string;
+  /** Regional edge host (`edge-<region>.bivrotha.com`). `endpoint`, a remote `endpoint` and `proxy` win. */
+  region?: Region;
   /** First-party proxy base URL (https). Replaces `endpoint` and the remote `endpoint`. */
   proxy?: string;
   storage: Storage;
@@ -325,6 +327,8 @@ export function toRecItem(raw: RawItem & Record<string, unknown>): RecItem | nul
 
 export const SDK_VERSION = "0.5.0";
 const DEFAULT_ENDPOINT = "https://edge.bivrotha.com";
+/** A region of the generated REGIONS table (sdk/surface.json "regions"). */
+export type Region = keyof typeof REGIONS;
 const CKEY = "bvr_cfg";
 const AKEY = "bvr_aid";
 const PKEY = "bvr_pz";
@@ -582,7 +586,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   /** Edge base URL: the proxy, else the remote `endpoint` (regional host), else the option. */
   #base(): string {
     if (this.#proxy !== undefined) return this.#proxy;
-    return (this.#cfg.endpoint ?? this.#o.endpoint ?? DEFAULT_ENDPOINT).replace(/\/$/, "");
+    const region = this.#o.region ? REGIONS[this.#o.region] : undefined;
+    return (this.#cfg.endpoint ?? this.#o.endpoint ?? region ?? DEFAULT_ENDPOINT).replace(/\/$/, "");
   }
 
   #batchSize(): number {

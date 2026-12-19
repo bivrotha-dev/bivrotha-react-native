@@ -1219,3 +1219,31 @@ it("toRecItem keeps relevance and the blend scores as typed fields, not catalog 
     fields: { title: "Boots" },
   });
 });
+
+// DX-3: the region option picks the host from the generated REGIONS table; an explicit endpoint wins.
+type RegionCase = {
+  name: string;
+  region: "us" | "eu" | "uk" | "apac";
+  baseUrl: string | null;
+  host: string;
+  requires?: string[];
+};
+it.each(
+  (whole as unknown as { regions: { cases: RegionCase[] } }).regions.cases.filter(
+    (c) => !c.requires?.length,
+  ),
+)("conformance regions: $name", async (c) => {
+  const e = edge();
+  const cl = new Bivrotha({
+    propertyKey: "pk",
+    storage: mem(),
+    fetch: e.f,
+    region: c.region,
+    ...(c.baseUrl ? { endpoint: c.baseUrl } : {}),
+  });
+  await cl.setConsent("granted");
+  await cl.track("a");
+  await cl.flush();
+  expect(e.got.length).toBeGreaterThan(0);
+  for (const g of e.got) expect(new URL(g.url).host).toBe(c.host);
+});
