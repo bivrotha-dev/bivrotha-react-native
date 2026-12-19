@@ -14,7 +14,6 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 - Options `consent`, `personalization` (start state) and `maxEventAgeMs`; `ready()`;
   `droppedExpired`.
 - Every batch carries `sentAt`, stamped when it is sent.
-
 - `useRecommendations(request)` (React hook): `{ items, recId, loading, error, reportShown(),
   reportClicked(itemId) }`. `reportShown` is for `FlatList`'s `onViewableItemsChanged` and sends
   `recommendation_shown` once per `recId`. No native UI is shipped: your own card is the template.
