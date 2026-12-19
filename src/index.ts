@@ -84,8 +84,49 @@ export interface SendOptions {
   /** Who caused this event, in place of the client's `actor` option. */
   actor?: Actor;
 }
+/** Whom an event was for when not the person themselves (`context.recipient`). */
+export type Recipient =
+  | "partner"
+  | "children"
+  | "parents"
+  | "friends"
+  | "colleagues"
+  | "pets"
+  | "clients";
+
+/** How a wearer relates to the person; `self` is the person, every other value is someone else. */
+export type WearerRelation = "self" | "child" | "partner" | "parent" | "friend" | "pet" | "other";
+
+/** A named sub-profile of the person with its own sizes (PF-20). */
+export interface Wearer {
+  id: string;
+  label: string;
+  relation: WearerRelation;
+  /** Aspect key -> sizes, e.g. `{ "footwear.size_kids": ["3Y"] }`. */
+  sizes?: Record<string, string[]>;
+  /** 7 to 730; default 120 for a child, 365 otherwise. */
+  halfLifeDays?: number;
+  /** Set by the server when the sizes last changed. */
+  updatedAt?: string;
+  /** 0.5^(age/halfLifeDays) since `updatedAt`. */
+  confidence?: number;
+  /** True when `confidence` is below 0.25. */
+  stale?: boolean;
+}
+
+/** What `wearers.set` takes. */
+export type WearerInput = Pick<Wearer, "label" | "relation" | "sizes" | "halfLifeDays">;
+
 /** Per-call options of `track`. */
 export interface TrackOptions extends SendOptions {
+  /** The capacity the person acted in (`context.role`): seller, buyer, staff. Overrides `setRole` and the `role` option. */
+  role?: string;
+  /** false: the event is about someone else; it builds no size or body interest for the person (PF-19). */
+  forSelf?: boolean;
+  /** Whom it was for (`context.recipient`). */
+  recipient?: Recipient;
+  /** The id of one of the person's wearers (`context.wearer`): the event builds that wearer's sizes. */
+  wearer?: string;
   /**
    * The group (store, team, account) this event is about, 1-256 characters; overrides the
    * `groupId` option. It is a label: it does not add the person to the group.
@@ -221,6 +262,8 @@ export interface Options {
    * none, rolls none and sends the id as `context.sessionId`.
    */
   sessionId?: () => string;
+  /** The capacity this person acts in on every event (`context.role`); change it with `setRole`. */
+  role?: string;
   /**
    * What the host app's native constants module says about the app and the device (EV-21), read
    * from `Platform`, a package-info module or the Expo constants. Every member is optional; what
@@ -300,6 +343,10 @@ export interface WireEvent {
     screen?: { name: string };
     campaign?: { source?: string; medium?: string; name?: string; term?: string; content?: string };
     network?: { type: NetworkType };
+    role?: string;
+    forSelf?: boolean;
+    recipient?: Recipient;
+    wearer?: string;
   };
   /** The group the event is about (`track` option or the `groupId` option). */
   groupId?: string;
@@ -425,6 +472,8 @@ export interface RecommendRequest {
     [attr: string]: unknown;
   }>;
   seenIds?: string[];
+  /** Rank for one of the person's wearers (PF-20): its sizes stand in for the person's own. */
+  wearer?: string;
   /** Sent as-is: see docs/recommendations.md section 6 (`knownOnly` drops ids the catalog does not hold). */
   filters?: Record<string, unknown>;
   rules?: Record<string, unknown>;
@@ -458,6 +507,9 @@ export interface Recommendations {
   fallback?: string;
   /** False when the list was built without the person's profile (no consent, or no signal). */
   personalized?: boolean;
+  /** The wearer the ranking used (PF-20) and how fresh its sizes are, 0..1. */
+  wearer?: string;
+  wearerConfidence?: number;
   items: RecItem[];
   /** Candidates the edge left out, and why (re-rank mode). */
   removed?: RemovedItem[];
@@ -789,6 +841,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   #env: string | undefined;
   #exposed = new Set<string>();
   #groupId: string | undefined;
+  #role: string | undefined;
   #cfg: RemoteConfig = {};
   #timer: ReturnType<typeof setTimeout> | undefined;
   /** Consecutive failed sends of any kind: sets the backoff delay. */
@@ -1126,9 +1179,15 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     return this.#cfg;
   }
 
+  /** Sets (no argument: clears) the role sent as `context.role` on later events. */
+  setRole(role?: string): void {
+    this.#role = role || undefined;
+  }
+
   async reset(): Promise<void> {
     this.#accountId = undefined;
     this.#groupId = undefined;
+    this.#role = undefined;
     this.#anon = uuidv7();
     this.#mem = [];
     this.#flags = undefined;
@@ -1468,6 +1527,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     if (j.variant) out.variant = j.variant;
     if (j.fallback) out.fallback = j.fallback;
     if (typeof j.personalized === "boolean") out.personalized = j.personalized;
+    if (j.wearer) out.wearer = j.wearer;
+    if (typeof j.wearerConfidence === "number") out.wearerConfidence = j.wearerConfidence;
     if (j.removed) out.removed = j.removed;
     return out;
   }
@@ -1558,6 +1619,41 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     clear: (o: { source?: string } = {}) =>
       this.#prefs("DELETE", undefined, o.source ? `&source=${encodeURIComponent(o.source)}` : ""),
   };
+
+  /**
+   * The person's wearers (PF-20): named sub-profiles with their own sizes. Like preferences they
+   * need only analytics consent (a stable id). `list` is [] and `set`/`remove` resolve null before
+   * consent.
+   */
+  readonly wearers = {
+    list: async (): Promise<Wearer[]> =>
+      (((await this.#wearer("GET")) as { wearers?: Wearer[] } | null)?.wearers ?? []),
+    set: (id: string, wearer: WearerInput) => this.#wearer("PUT", id, wearer),
+    remove: (id: string) => this.#wearer("DELETE", id),
+  };
+
+  async #wearer(
+    method: string,
+    id?: string,
+    body?: WearerInput,
+  ): Promise<Record<string, unknown> | null> {
+    if (this.#status !== "granted") return null;
+    const path =
+      ROUTES.profileWearers.replace("{subject}", encodeURIComponent(this.subjectId())) +
+      (id ? `/${encodeURIComponent(id)}` : "");
+    const res = await this.#fetch(
+      `${this.#base()}${path}?k=${encodeURIComponent(this.#o.propertyKey)}`,
+      body
+        ? {
+            method,
+            headers: { "content-type": "application/json", ...this.#visitorHeaders() },
+            body: JSON.stringify(body),
+          }
+        : { method, headers: this.#visitorHeaders() },
+    );
+    if (!res.ok) throw new Error(`wearers: status ${res.status}`);
+    return (await res.json()) as Record<string, unknown>;
+  }
 
   /**
    * Native in-app channel: journey messages sent to "in_app" wait here for the app to show them.
@@ -1739,6 +1835,11 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       if (!("$session_id" in attributes)) extra.$session_id = context.sessionId;
       if (this.#screen) context.screen = { name: this.#screen };
       if (this.#campaign) context.campaign = this.#campaign;
+      const role = to?.role ?? this.#role ?? this.#o.role;
+      if (role) context.role = role;
+      if (to?.forSelf !== undefined) context.forSelf = to.forSelf;
+      if (to?.recipient) context.recipient = to.recipient;
+      if (to?.wearer) context.wearer = to.wearer;
       if (this.#groupId !== undefined && !("$group_id" in attributes))
         extra.$group_id = this.#groupId;
     }
