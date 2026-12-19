@@ -11,6 +11,9 @@ import {
 import type { Storage } from "./storage.js";
 import { eventTraceparent } from "./trace.js";
 
+/** POST /v1/subscriptions (IN-21). */
+const SUBSCRIPTIONS_ROUTE = "/v1/subscriptions";
+
 // Zero-dependency mobile client. React Native supplies fetch; persistence is any
 // AsyncStorage-shaped object (see ./storage for the adapters); the queue layout is in ./queue.
 // App lifecycle, screens, deep links and push tokens live in ./lifecycle (pass RN modules in).
@@ -1589,6 +1592,34 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       return ((await res.json()) as { read?: number }).read ?? 0;
     },
   };
+
+  /**
+   * Sets whether email, SMS or push may still be used to message this app user (POST
+   * /v1/subscriptions, IN-21). It lands on every id of the person; messaging destinations skip a
+   * channel that is not subscribed. No grant is needed: stopping messages is always allowed.
+   */
+  async setSubscription(
+    channel: "email" | "sms" | "push",
+    state: "subscribed" | "unsubscribed",
+    reason?: string,
+  ): Promise<{ channel: string; state: string }> {
+    await this.#init;
+    const res = await this.#fetch(
+      `${this.#base()}${SUBSCRIPTIONS_ROUTE}?k=${encodeURIComponent(this.#o.propertyKey)}`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", ...this.#visitorHeaders() },
+        body: JSON.stringify({
+          subject: this.subjectId(),
+          channel,
+          state,
+          ...(reason ? { reason } : {}),
+        }),
+      },
+    );
+    if (!res.ok) throw new Error(`subscriptions: status ${res.status}`);
+    return (await res.json()) as { channel: string; state: string };
+  }
 
   #msgPath(): string {
     return ROUTES.messages.replace("{subject}", encodeURIComponent(this.subjectId()));
