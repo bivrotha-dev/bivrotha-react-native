@@ -173,8 +173,22 @@ export interface HostInfo {
 /** The connection type of the typed context (`context.network.type`). */
 export type NetworkType = "wifi" | "cellular" | "ethernet" | "offline" | "other";
 
+/** The `GET /v1/flags` body: what a server passes as `bootstrap.flags` (`flagsDocument()` of the Node SDK). */
+export interface FlagsDocument {
+  flags: Flag[];
+  environment?: string;
+  /** What the server decided for this install; served by `flagSync` until a rule set is held. */
+  variants?: Record<string, string>;
+}
+
 export interface Options {
   propertyKey: string;
+  /**
+   * Flags the server already knows (DX-25), so the first read needs no request: the rule set
+   * (evaluated here, with correct `$exposure` events) or a `{ key: variant }` map, served by
+   * `flagSync` until the live document arrives. Served only while personalization is granted.
+   */
+  bootstrap?: { flags?: Flag[] | FlagsDocument | Record<string, string> };
   /** The group every event is about unless `track` names another. Sent as the event's `groupId`. */
   groupId?: string;
   /**
@@ -881,6 +895,10 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   #flushing: Promise<void> | undefined;
   #chain: Promise<unknown> = Promise.resolve();
   #flags: Promise<Record<string, Flag>> | undefined;
+  /** The rule set in memory (bootstrap or last load), for `flagSync`. */
+  #flagsNow: Record<string, Flag> | undefined;
+  /** Variants the server decided, served by `flagSync` while no rule set is held. */
+  #bootVariants: Record<string, string> | undefined;
   #env: string | undefined;
   #exposed = new Set<string>();
   #groupId: string | undefined;
@@ -917,6 +935,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     this.#proxy = o.proxy === undefined ? undefined : proxyEndpoint(o.proxy);
     this.#maxAgeMs = o.maxEventAgeMs ?? DEFAULT_MAX_AGE_MS;
     this.#personalization = o.personalization === true;
+    this.#seedFlags(o.bootstrap?.flags);
     this.#queue = new Queue(
       o.storage,
       () => this.#batchSize(),
@@ -930,6 +949,20 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     if (o.consent !== undefined && o.consent !== "unknown") {
       this.#init = this.setConsent(o.consent).catch((e: unknown) => this.#report("send", e));
     }
+  }
+
+  #seedFlags(b: NonNullable<Options["bootstrap"]>["flags"]): void {
+    if (!b) return;
+    const isDoc = Array.isArray(b) || Array.isArray((b as FlagsDocument).flags);
+    if (!isDoc) {
+      this.#bootVariants = b as Record<string, string>;
+      return;
+    }
+    const doc: FlagsDocument = Array.isArray(b) ? { flags: b } : (b as FlagsDocument);
+    this.#env = doc.environment;
+    this.#bootVariants = doc.variants;
+    this.#flagsNow = Object.fromEntries(doc.flags.map((f) => [f.key, f]));
+    // #flags stays unset: the first load replaces this seed with the live document.
   }
 
   /** Resolves once the consent state given in the options has been applied (at once without it). */
@@ -1507,13 +1540,29 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       this.#report("flags", e);
       return none; // a flag read must never crash the app
     }
-    const flag = flags[key];
-    if (!flag) return none;
+    const out = this.#decideFlag(flags[key], key, opts, expose);
+    if (!out) return none;
+    if (out.exposure) await this.#track("$exposure", out.exposure);
+    return { decision: out.d, sent: out.exposure !== undefined };
+  }
+
+  /**
+   * The decision for one flag, or null when it cannot be served to this install. `exposure` is the
+   * `$exposure` payload when `expose` is set and a random assignment is due one: once per flag,
+   * variant and subject.
+   */
+  #decideFlag(
+    flag: Flag | undefined,
+    key: string,
+    opts: FlagOpts,
+    expose: boolean,
+  ): { d: Decision; exposure?: Record<string, unknown> } | null {
+    if (!flag) return null;
     // A `necessary` flag is operational: it needs no personalization consent (AJ-67). With no id
     // only its fixed-variant rules and the kill switch decide; no id is created or stored for it.
     const necessary = flag.purpose === "necessary";
     const personalization = this.#canPersonalize();
-    if (!necessary && !personalization) return none;
+    if (!necessary && !personalization) return null;
     const held = this.#status === "granted" ? this.#anon : undefined;
     const subject = opts.bucketId ?? this.#accountId ?? held;
     const d = evaluateWith(flag, {
@@ -1529,8 +1578,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     const by = flag.bucket_by ?? "subject";
     const bucketId = by === "subject" ? subject : opts.bucketId || this.#fid || subject;
     const seen = `${key}\u0000${d.variant}\u0000${bucketId}`;
-    let sent = false;
     // a necessary flag's exposure still needs analytics consent (the SDK's consent status)
+    let exposure: Record<string, unknown> | undefined;
     if (
       expose &&
       d.exposure &&
@@ -1539,7 +1588,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       !this.#exposed.has(seen)
     ) {
       this.#exposed.add(seen);
-      await this.#track("$exposure", {
+      exposure = {
         flag: key,
         variant: d.variant,
         ...(d.rule_id !== undefined && { rule_id: d.rule_id }),
@@ -1547,10 +1596,38 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
           group_kind: by.slice(6),
           group_id: bucketId,
         }),
-      });
-      sent = true;
+      };
     }
-    return { decision: d, sent };
+    return { d, exposure };
+  }
+
+  /**
+   * `variant()` without waiting (DX-25): from the rule set already in memory (`bootstrap.flags`
+   * or an earlier read), else from the variants the server decided, else `fallback` (default
+   * "control"), which is also what it returns without personalization consent. Starts loading the
+   * rule set when none is held; read again after `flagsReady()`.
+   */
+  flagSync<K extends FlagKey>(
+    key: K,
+    opts?: Omit<FlagOpts, "fallback"> & { fallback?: FlagVariant<K> },
+  ): FlagVariant<K>;
+  flagSync(key: string, opts: FlagOpts = {}): string {
+    const fallback = opts.fallback ?? "control";
+    if (this.#destroyed || !this.feature("flags")) return fallback;
+    if (!this.#flagsNow) {
+      if (this.#canPersonalize()) this.#loadFlags().catch((e: unknown) => this.#report("flags", e));
+      return (this.#canPersonalize() ? this.#bootVariants?.[key] : undefined) ?? fallback;
+    }
+    const out = this.#decideFlag(this.#flagsNow[key], key, opts, opts.exposure !== false);
+    if (!out) return fallback;
+    if (out.exposure)
+      this.#track("$exposure", out.exposure).catch((e: unknown) => this.#report("send", e));
+    return out.d.variant;
+  }
+
+  /** True once a rule set is held in memory, so `flagSync` answers from it. */
+  flagsReady(): boolean {
+    return this.#flagsNow !== undefined;
   }
 
   /** Variant key for `key`; see decision(). Key and variant are checked against `Register["flags"]`. */
@@ -1592,7 +1669,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       .then((j) => {
         const doc = j as { environment?: string; flags?: Flag[] };
         this.#env = doc.environment;
-        return Object.fromEntries((doc.flags ?? []).map((f) => [f.key, f]));
+        this.#flagsNow = Object.fromEntries((doc.flags ?? []).map((f) => [f.key, f]));
+        return this.#flagsNow;
       })
       .catch((e: unknown) => {
         this.#flags = undefined;

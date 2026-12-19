@@ -8,6 +8,11 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 - `flags-level3`: `evaluateLevel3` (group buckets, `semver_gte`, `semver_lt`, `semver_eq`, `before`, `after` and `min_sdk` on top of the flag evaluator), `groupOf`, `parseSemver`, `FLAGS_SDK_LEVEL` and `FlagsAge` (the `flagsMaxAgeMs` clock: default 30000, at least 5000, 0 = never).
 - `421 wrong_region` stops the client (CS-56): the queue is purged, `track`, `identify` and `flush` do nothing, `status()` answers `"wrong_region"`, `wrongRegion()` answers `{ region, edgeRegion, endpoint }` and `onError` is called once with `kind: "wrong_region"`, `region` and `endpoint`; the halt lasts until the app restarts. The SDK never follows `endpoint`; set `region`. New types `ClientStatus` and `WrongRegion`; `SdkError` has `region` and `endpoint`.
+- `bootstrap: { flags }` option, `flagSync(key, opts)` and `flagsReady()` (DX-25): a rule set or a
+  `{ key: variant }` map from the server answers the first read with no request; the rule set is
+  evaluated locally with one `$exposure`. Fails closed without personalization consent. New type
+  `FlagsDocument`.
+
 - `routeTemplate(segments)` and `segmentScreenTracker(client)`: Expo Router screens by route template.
   A resolved-looking screen name is marked `screen_unresolved` and warned about in `__DEV__`.
 - Remote `features` switches (`lifecycle`, `deepLinks`, `screens`, `pushToken`, `flags`,
