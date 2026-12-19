@@ -358,6 +358,9 @@ it("alias, group ($group_id), kill switch, account cap, profile and preferences"
   expect(calls.at(-1)?.url).toContain("explain=1");
   expect(await c.preferences.set({ tone: "short" })).toEqual({ values: { tone: "short" } });
   expect(calls.at(-1)?.method).toBe("PUT");
+  await c.preferences.clear({ source: "inferred" });
+  expect(calls.at(-1)?.method).toBe("DELETE");
+  expect(calls.at(-1)?.url).toContain("&source=inferred");
   cfg = { enabled: false };
   await c.refreshConfig();
   const n = calls.length;

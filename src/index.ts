@@ -1416,7 +1416,12 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   readonly preferences = {
     get: () => this.#prefs("GET"),
     set: (values: Record<string, unknown>) => this.#prefs("PUT", { values }),
-    clear: () => this.#prefs("DELETE"),
+    /**
+     * Clears what the person told us (`stated`, the default), or `source`: `inferred`, `network`,
+     * `all`, or a list such as `inferred,network`.
+     */
+    clear: (o: { source?: string } = {}) =>
+      this.#prefs("DELETE", undefined, o.source ? `&source=${encodeURIComponent(o.source)}` : ""),
   };
 
   /**
@@ -1454,11 +1459,15 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     return ROUTES.messages.replace("{subject}", encodeURIComponent(this.subjectId()));
   }
 
-  async #prefs(method: string, body?: unknown): Promise<Record<string, unknown> | null> {
+  async #prefs(
+    method: string,
+    body?: unknown,
+    query = "",
+  ): Promise<Record<string, unknown> | null> {
     if (this.#status !== "granted") return null;
     const path = `/v1/profiles/${encodeURIComponent(this.subjectId())}/preferences`;
     const res = await this.#fetch(
-      `${this.#base()}${path}?k=${encodeURIComponent(this.#o.propertyKey)}`,
+      `${this.#base()}${path}?k=${encodeURIComponent(this.#o.propertyKey)}${query}`,
       body
         ? {
             method,
