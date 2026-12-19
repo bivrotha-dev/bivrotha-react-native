@@ -727,15 +727,25 @@ function retryAfterMs(res: Response, now: number): number {
  * Flags, profile features and recommendations additionally need the personalization
  * purpose (setPersonalization(true)); without it they fail closed with no network call.
  */
+/** The next step an error names (DX-91): a CLI command, the call that fixes it, the docs page. */
+export interface Fix {
+  cli?: string;
+  api?: { method: string; path: string; headers?: Record<string, string>; body?: object };
+  docs: string;
+}
+
 /**
  * A non-2xx edge answer. `code` is the body's `error` (server_only, visitor_token_invalid,
- * network_not_enabled, ...); `retryable` and `retryAfter` are the body's own answer (DX-81).
+ * network_not_enabled, ...); `retryable` and `retryAfter` are the body's own answer (DX-81) and
+ * `fix` its next step when the code has one (DX-91).
  */
 export class BivrothaError extends Error {
   /** Whether the same request can succeed later: the body's `retryable`, else true for 408, 429, 5xx. */
   readonly retryable: boolean;
   /** Seconds to wait before a retry: the body's `retryAfter`, else the Retry-After header. */
   readonly retryAfter?: number;
+  /** The body's next step: the call, command or page that fixes the error (DX-91). */
+  readonly fix?: Fix;
   constructor(
     message: string,
     readonly status: number,
@@ -745,7 +755,8 @@ export class BivrothaError extends Error {
   ) {
     super(message);
     this.name = "BivrothaError";
-    const b = body as { retryable?: unknown; retryAfter?: unknown } | undefined;
+    const b = body as { retryable?: unknown; retryAfter?: unknown; fix?: Fix } | undefined;
+    if (typeof b?.fix?.docs === "string") this.fix = b.fix;
     const bodyRetryable = typeof b?.retryable === "boolean" ? b.retryable : undefined;
     this.retryable = bodyRetryable ?? (status === 408 || status === 429 || status >= 500);
     const wait = [b?.retryAfter, waitSeconds].find((n) => typeof n === "number" && n > 0);
