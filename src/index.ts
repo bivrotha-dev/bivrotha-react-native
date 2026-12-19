@@ -1,6 +1,7 @@
 import { APP_HEADER, appId as hostAppId } from "./app-id.js";
 import { APP_TOKEN_HEADER, type AppAttestor, AppTokens, isAppTokenRoute } from "./app-token.js";
 import { toWireBatch } from "./batch.js";
+import { createFirstPartyHandoff } from "./first-party.js";
 import type {
   LookalikeResponse,
   LookalikeScoreResponse,
@@ -1294,6 +1295,22 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     return this.#anon;
   }
 
+  /**
+   * First-party handoff (MK-80) for this client: `handoffUrl(url, audienceProperty)` adds a token
+   * to a link to another property of your organisation, `redeemFromUrl(url)` redeems the `bv_h`
+   * of a link that opened the app (pass it to `attachLifecycle` as `handoff` to do so for every
+   * link). Nothing is sent unless consent is granted.
+   */
+  firstPartyHandoff(): ReturnType<typeof createFirstPartyHandoff> {
+    return createFirstPartyHandoff({
+      base: this.#base(),
+      propertyKey: this.#o.propertyKey,
+      subject: () => (this.#status === "granted" ? this.#anon : undefined),
+      headers: () => ({}),
+      fetch: (u, init) => this.#fetch(String(u), init),
+    });
+  }
+
   async setConsent(s: ConsentStatus): Promise<void> {
     const was = this.#status;
     this.#status = s;
@@ -2520,10 +2537,12 @@ function networkTypeOf(t: string | null | undefined): NetworkType | undefined {
   }
 }
 
+export type { FirstPartyRedeemed } from "./first-party.js";
+export { createFirstPartyHandoff, FIRST_PARTY_PARAM } from "./first-party.js";
 export type { AppAttestation, AppAttestor } from "./app-token.js";
 export type { UseRecommendations } from "./hooks.js";
 export { RecommendationFeed, useRecommendations } from "./hooks.js";
-export type { AppStateLike, ClientLike, LinkingLike, NetInfoLike } from "./lifecycle.js";
+export type { AppStateLike, ClientLike, LinkingLike, LinkRedeemer, NetInfoLike } from "./lifecycle.js";
 export {
   attachLifecycle,
   attributionFromUrl,
