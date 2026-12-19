@@ -4,6 +4,14 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ## [Unreleased]
 
+### Added
+
+- `Register`: a generated file (`bivrotha generate --live --format ts-augment
+  --register=@bivrotha/react-native`, `bivrotha generate flags`) types `track` (event names and
+  attributes) and `variant` / `value` (flag keys, variants, value types) with no type parameter.
+  New types `Register`, `RegisteredEvents`, `RegisteredFlags`, `EventMap`, `FlagKey`,
+  `FlagVariant`, `FlagValue`, `TrackArgs`. Without the file any name compiles, as before.
+
 ## [0.4.0] - 2026-12-18
 
 ### Added
