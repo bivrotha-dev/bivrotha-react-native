@@ -566,6 +566,12 @@ export interface Options {
    */
   traceparent?: () => string | undefined;
   /**
+   * `true` attaches the traceparent of the active OpenTelemetry span (through the global the
+   * OpenTelemetry API registers; no dependency on it) to every event that has no `traceparent` of
+   * its own. Off by default: the app sends no trace id unless you ask.
+   */
+  propagateTrace?: boolean;
+  /**
    * The consent state the app already holds (read from its own consent store). The client starts
    * in it: `track()` calls made right after the constructor wait for it to be applied, so there is
    * no race with an `await setConsent()`. The SDK never asks the OS for a permission.
