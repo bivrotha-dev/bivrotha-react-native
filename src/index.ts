@@ -1307,6 +1307,7 @@ function toRecommendations(
   if (typeof j.available === "number") out.available = j.available;
   if (j.nextCursor) out.nextCursor = j.nextCursor;
   if (j.signalLevel) out.signalLevel = j.signalLevel;
+  if (j.catalog) out.catalog = j.catalog;
   if (j.mix) out.mix = j.mix;
   return out;
 }

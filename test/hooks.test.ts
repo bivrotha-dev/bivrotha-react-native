@@ -86,6 +86,24 @@ describe("RecommendationFeed", () => {
     });
   });
 
+  it("puts the answer's catalog on recommendation_shown and recommendation_clicked (RC-28)", async () => {
+    const { bv } = await client({ ...answer, catalog: "shop" });
+    const track = vi.spyOn(bv, "track").mockResolvedValue();
+    const feed = new RecommendationFeed(bv, { slot: "home" });
+    await feed.load();
+    expect(feed.catalog).toBe("shop");
+    feed.reportShown();
+    feed.reportClicked("b");
+    expect(track).toHaveBeenCalledWith(
+      "recommendation_shown",
+      expect.objectContaining({ catalog: "shop", itemIds: ["a", "b"] }),
+    );
+    expect(track).toHaveBeenCalledWith(
+      "recommendation_clicked",
+      expect.objectContaining({ catalog: "shop", itemId: "b" }),
+    );
+  });
+
   it("sends nothing without a recId (no consent: empty answer)", async () => {
     const { bv } = await client({ items: [] });
     const track = vi.spyOn(bv, "track").mockResolvedValue();
