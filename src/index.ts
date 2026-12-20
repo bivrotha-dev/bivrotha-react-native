@@ -44,6 +44,7 @@ import {
   sdkVersionNotice,
   versionKilled,
 } from "./rules.js";
+import { MAX_QUOTA_REST_MS, MIN_QUOTA_REST_MS, quotaStopOf } from "./quota.js";
 import { opOf, type RequestInfo, type ResponseInfo, sentIds } from "./request-hooks.js";
 import type { Storage } from "./storage.js";
 import { eventTraceparent } from "./trace.js";
@@ -2319,6 +2320,15 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
           continue;
         }
         rejected = await toError(res, "batch rejected");
+      }
+      // 429 quota_exceeded (OP-45): the plan's quota is used up until resetsAt; sending sooner cannot
+      // work and dropping loses the events, so the batch stays on disk and rests until the reset
+      const quota = quotaStopOf(rejected);
+      if (quota) {
+        this.#log.info("quota used up, resting", quota);
+        const until = quota.resetsAt ? Date.parse(quota.resetsAt) - Date.now() : 0;
+        const rest = Number.isFinite(until) ? until : 0;
+        return this.#backoff(Math.min(MAX_QUOTA_REST_MS, Math.max(MIN_QUOTA_REST_MS, rest)));
       }
       // a refused proof is fixed by the app (a token), not by this batch: it stays queued
       if (res.status >= 400 && !rejected.retryable && !needsProof(rejected)) {

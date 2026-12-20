@@ -416,8 +416,11 @@ exported symbol has no release.
 | `FlagOpts` | `bucketId` | 0.5.0 |
 | `FlagOpts` | `fallback` | 0.3.0 |
 | `Options` | `propertyKey` | 0.1.0 |
+| `Options` | `recommendTimeoutMs` | ? |
+| `Options` | `throwOnError` | ? |
 | `Options` | `bootstrap` | ? |
 | `Options` | `groupId` | 0.5.0 |
+| `Options` | `groups` | ? |
 | `Options` | `actor` | 0.5.0 |
 | `Options` | `schemaVersions` | 0.5.0 |
 | `Options` | `visitorToken` | 0.3.0 |
@@ -485,6 +488,7 @@ exported symbol has no release.
 | `TrackOptions` | `recipient` | ? |
 | `TrackOptions` | `wearer` | ? |
 | `TrackOptions` | `groupId` | 0.5.0 |
+| `TrackOptions` | `groups` | ? |
 | `TrackOptions` | `schemaVersion` | 0.5.0 |
 | `TrackOptions` | `dedupeKey` | ? |
 | `TrackOptions` | `surface` | unreleased |
