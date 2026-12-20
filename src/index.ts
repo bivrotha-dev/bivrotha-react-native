@@ -880,7 +880,8 @@ export type RecommendReasonCode =
   | "candidate"
   | "stated_preference"
   | "interest"
-  | "followed_owner";
+  | "followed_owner"
+  | "good_price";
 
 /** A catalog field `fields` may select; `price` brings `previousPrice` and `currency` with it. */
 export type RecommendField =
@@ -953,6 +954,10 @@ export type RecommendAttributeMatch =
 export interface RecommendFilters {
   priceMin?: number;
   priceMax?: number;
+  /** Keep items priced at least this share of their `referencePrice` (0.8 = at most 20% under). An item with no reference price does not pass. */
+  priceVsReferenceMin?: number;
+  /** Keep items priced at most this share of their `referencePrice` (0.8 = at least 20% under). */
+  priceVsReferenceMax?: number;
   currency?: string;
   /** A category also covers the ones below it: `Shoes` matches `Shoes > Running`, not `Shoestring`. */
   categories?: string[];
@@ -1034,7 +1039,7 @@ export interface RecommendRequest {
   wearer?: string;
   /** Sent as-is: see docs/recommendations.md, "Every filter, and how it matches" (`knownOnly` drops ids the catalog does not hold; `interactedOnly`, `seenWithinDays` and `purchasedWithinDays` choose whose history counts). */
   filters?: RecommendFilters | Record<string, unknown>;
-  /** pin, boost, bury, diversity; a boost or bury entry is `{field, value, weight}` or, naming a stated list, `{preference, field, weight}`. */
+  /** pin, boost, bury, diversity, affinity {price, condition}, statedPreference {weight, perField}, networkInterests; a boost or bury entry is `{field, value, weight}` (or `values`, `range`, `decay`) or, naming a stated list, `{preference, field, weight}`. */
   rules?: Record<string, unknown>;
   /**
    * Re-rank mode (needs `candidateIds` or `candidates`): blend your order with the personal ranking,
@@ -1192,6 +1197,8 @@ export interface Recommendations {
   /** The wearer the ranking used (PF-20) and how fresh its sizes are, 0..1. */
   wearer?: string;
   wearerConfidence?: number;
+  /** `true` when the network's interests took part in the ranking (RC-Q9). */
+  networkInterests?: boolean;
   items: RecItem[];
   /** Candidates the edge left out, and why (re-rank mode). */
   removed?: RemovedItem[];
@@ -1291,6 +1298,7 @@ function toRecommendations(
   if (typeof j.personalized === "boolean") out.personalized = j.personalized;
   if (j.wearer) out.wearer = j.wearer;
   if (typeof j.wearerConfidence === "number") out.wearerConfidence = j.wearerConfidence;
+  if (typeof j.networkInterests === "boolean") out.networkInterests = j.networkInterests;
   if (j.removed) out.removed = j.removed;
   if (j.scope) out.scope = j.scope;
   if (j.sessionApplied !== undefined) out.sessionApplied = j.sessionApplied;
