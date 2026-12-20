@@ -40,7 +40,9 @@ describe("shared conformance suite: profile network recency", () => {
       await bv.setConsent("granted");
       await bv.setPersonalization(true);
       if (c.error) {
-        await expect(bv.profile(c.call.opts as Parameters<typeof bv.profile>[0])).rejects.toThrow(c.error);
+        await expect(bv.profile(c.call.opts as Parameters<typeof bv.profile>[0])).rejects.toThrow(
+          c.error,
+        );
         expect(seen).toHaveLength(0);
         return;
       }
