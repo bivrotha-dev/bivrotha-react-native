@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import conformance from "../../conformance.json" with { type: "json" };
+import conformance from "../testdata/conformance.json" with { type: "json" };
 import { Bivrotha, type Flag, type Storage, type WireEvent } from "../src/index";
 
 const mem = (): Storage => {

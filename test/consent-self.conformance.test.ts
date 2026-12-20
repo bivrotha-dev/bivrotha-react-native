@@ -1,6 +1,6 @@
 // CS-27 / CS-14: the consentSelf section of the one conformance file (sdk/conformance.d/cs-p6.json).
 import { describe, expect, it } from "vitest";
-import whole from "../../conformance.json" with { type: "json" };
+import whole from "../testdata/conformance.json" with { type: "json" };
 import { Bivrotha, type ConsentAnswer, type Storage, type WireEvent } from "../src/index";
 
 interface Step {

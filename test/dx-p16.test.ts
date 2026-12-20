@@ -1,7 +1,7 @@
 // DX-44: the React Native client as a BivrothaClient: purpose-list consent, flag / flagValue,
 // identify with traits, on(), the flush receipt, the remote `purposes` map and the stored list.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { exerciseClient, pinned, purposeListCases } from "../../client-contract.test-d";
+import { exerciseClient, pinned, purposeListCases } from "../testdata/client-contract.test-d";
 import {
   Bivrotha,
   type BivrothaClient,
