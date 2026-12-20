@@ -865,7 +865,7 @@ export interface RecommendRequest {
   seenIds?: string[];
   /** Rank for one of the person's wearers (PF-20): its sizes stand in for the person's own. */
   wearer?: string;
-  /** Sent as-is: see docs/recommendations.md section 6 (`knownOnly` drops ids the catalog does not hold). */
+  /** Sent as-is: see docs/recommendations.md section 6 (`knownOnly` drops ids the catalog does not hold; `interactedOnly`, `seenWithinDays` and `purchasedWithinDays` choose whose history counts). */
   filters?: Record<string, unknown>;
   rules?: Record<string, unknown>;
   /**
