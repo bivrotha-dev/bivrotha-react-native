@@ -15,7 +15,12 @@ describe("in-app test flag (AJ-59, conformance inAppTestFlag)", () => {
   for (const c of cases)
     it(c.name, async () => {
       const f: typeof fetch = async () => new Response(JSON.stringify(c.answer), { status: 200 });
-      const client = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: f, remoteConfig: false });
+      const client = new Bivrotha({
+        propertyKey: "pk",
+        storage: mem(),
+        fetch: f,
+        remoteConfig: false,
+      });
       await client.setConsent("granted");
       const got = await client.messages.list();
       expect(got.map((m) => m.test ?? null)).toEqual(c.returns);

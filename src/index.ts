@@ -79,19 +79,19 @@ export type { ReadMeta, ServerTiming } from "./deadline.js";
 export type ConsentStatus = "granted" | "denied" | "unknown";
 export type { BivrothaClient } from "./client.gen.js";
 export type {
-  SuggestionConvertedProps,
-  SuggestionEditedProps,
-  SuggestionProps,
-  SuggestionRejectedProps,
-  SuggestionRejectReason,
-} from "./suggestions.js";
-export type {
   ConsentAnswer,
   ConsentOptions,
   ConsentPurposeName,
   Purpose,
   StoredConsent,
 } from "./consent.js";
+export type {
+  SuggestionConvertedProps,
+  SuggestionEditedProps,
+  SuggestionProps,
+  SuggestionRejectedProps,
+  SuggestionRejectReason,
+} from "./suggestions.js";
 
 /** PUT and DELETE: a device records its own person's answer with the public key (CS-27). */
 const CONSENT_SELF = "/v1/consent/self";
@@ -1456,7 +1456,13 @@ export interface Recommendations {
   /** `fallback: "below_min"`: how many items were found (the list is empty). */
   available?: number;
   /** `bundle_with`: the owner every item is from and how full the bundle is. */
-  bundle?: { owner: string; anchorCount: number; minItems: number; missing: number; available: number };
+  bundle?: {
+    owner: string;
+    anchorCount: number;
+    minItems: number;
+    missing: number;
+    available: number;
+  };
   /** Paged answers (RC-50): the cursor of the next page (send it as `cursor`); absent on the last page. */
   nextCursor?: string;
   /** The level of the signal behind the first item (RC-60); absent for strategies with no co-signals. */
@@ -2703,7 +2709,9 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
       return undefined;
     };
     const value =
-      type === "searched" ? pick("query", "q", "search_term") : pick("item_id", "itemId", "product_id", "productId");
+      type === "searched"
+        ? pick("query", "q", "search_term")
+        : pick("item_id", "itemId", "product_id", "productId");
     if (value === undefined) return;
     const e = type === "searched" ? { type, query: value } : { type, itemId: value };
     this.#visit = [...this.#visit, e].slice(-20);
@@ -4655,9 +4663,6 @@ export type { AppAttestation, AppAttestor } from "./app-token.js";
 export type { FirstPartyRedeemed } from "./first-party.js";
 export { createFirstPartyHandoff, FIRST_PARTY_PARAM } from "./first-party.js";
 export * from "./group.js";
-export type { RiskFlagAction, RiskFlagInput } from "./risk-flag.js";
-export { RISK_FLAG_EVENTS, riskFlagAttrs } from "./risk-flag.js";
-export { PROFILE_LIMIT_RULE, profileLimitsOf } from "./profile-limits.js";
 export type { UseRecommendations } from "./hooks.js";
 export { RecommendationFeed, useRecommendations } from "./hooks.js";
 export type {
@@ -4681,6 +4686,24 @@ export {
   segmentScreenTracker,
   setPushToken,
 } from "./lifecycle.js";
+export { PROFILE_LIMIT_RULE, profileLimitsOf } from "./profile-limits.js";
+export {
+  type DisputeInput,
+  type DisputeKind,
+  disputeClosedAttrs,
+  disputeOpenedAttrs,
+  RETURN_EVENTS,
+  RETURN_REASONS,
+  type ReturnedLine,
+  type ReturnOutcome,
+  type ReturnReason,
+  type ReturnRequestedInput,
+  type ReturnResolvedInput,
+  returnRequestedAttrs,
+  returnResolvedAttrs,
+} from "./returns.js";
+export type { RiskFlagAction, RiskFlagInput } from "./risk-flag.js";
+export { RISK_FLAG_EVENTS, riskFlagAttrs } from "./risk-flag.js";
 export type { RemoteConfig } from "./rules.js";
 export {
   globMatch,
@@ -4695,21 +4718,6 @@ export {
 export type { KeyValueLike, SqlDatabaseLike, Storage } from "./storage.js";
 export { mmkvStorage, sqliteStorage } from "./storage.js";
 export { TOUCH_ID_MAX, type TouchInput, touchAttrs } from "./touch.js";
-export {
-  type DisputeInput,
-  type DisputeKind,
-  RETURN_EVENTS,
-  RETURN_REASONS,
-  type ReturnOutcome,
-  type ReturnReason,
-  type ReturnRequestedInput,
-  type ReturnResolvedInput,
-  type ReturnedLine,
-  disputeClosedAttrs,
-  disputeOpenedAttrs,
-  returnRequestedAttrs,
-  returnResolvedAttrs,
-} from "./returns.js";
 
 /** One aspect worth asking the user next (PF-119). */
 export interface NextQuestion {

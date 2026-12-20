@@ -46,7 +46,10 @@ const r = await bv.flush();
 
 const events = batches.flatMap((b) => b.events);
 assert.equal(r.pending, 0);
-assert.ok(events.some((e) => e.eventName === "smoke_event"), "the event was not sent");
+assert.ok(
+  events.some((e) => e.eventName === "smoke_event"),
+  "the event was not sent",
+);
 for (const e of events) {
   assert.match(
     e.eventId,

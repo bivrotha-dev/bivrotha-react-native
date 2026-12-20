@@ -10,7 +10,12 @@ type Case = {
   tokens: string[] | null;
   responses: Answer[];
   writes?: number;
-  expect: { requests: number; identityHeaders: (string | null)[]; tokenCalls: number; queued: number };
+  expect: {
+    requests: number;
+    identityHeaders: (string | null)[];
+    tokenCalls: number;
+    queued: number;
+  };
 };
 const cases = (whole as unknown as { identityToken: { cases: Case[] } }).identityToken.cases.filter(
   (c) => !c.sdks || c.sdks.includes("react-native"),

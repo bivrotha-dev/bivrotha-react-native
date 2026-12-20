@@ -6,9 +6,9 @@ import {
   type AppStateLike,
   attachLifecycle,
   attributionFromUrl,
-  backgroundFlush,
   Bivrotha,
   BivrothaError,
+  backgroundFlush,
   bucket,
   type Decision,
   type EvalContext,
@@ -2002,7 +2002,10 @@ describe("backgroundFlush (DX-50)", () => {
       if (url.includes("/v1/consent/self")) return new Response("{}", { status: 202 });
       if (mode.net === "offline") throw new Error("offline");
       if (mode.net === "hang") return new Promise<Response>(() => {});
-      sent.push({ url, events: (JSON.parse(String(init?.body)) as { events: WireEvent[] }).events });
+      sent.push({
+        url,
+        events: (JSON.parse(String(init?.body)) as { events: WireEvent[] }).events,
+      });
       return new Response("{}", { status: 200 });
     };
     return { sent, f };

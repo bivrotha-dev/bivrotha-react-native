@@ -36,7 +36,9 @@ for (const c of cases) {
   it(`preference keys: ${c.name}`, async () => {
     const { c: sdk, urls } = await client();
     const run = () =>
-      c.call.keys === undefined ? sdk.preferences.get() : sdk.preferences.get({ keys: c.call.keys });
+      c.call.keys === undefined
+        ? sdk.preferences.get()
+        : sdk.preferences.get({ keys: c.call.keys });
     if (c.error) {
       await expect(run()).rejects.toThrow(c.error);
       return;

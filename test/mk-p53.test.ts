@@ -26,7 +26,12 @@ describe("suggestions feedback (MK-93, conformance suggestionFeedback)", () => {
         sent.push(...JSON.parse(String(init?.body)).events);
         return new Response("{}", { status: 202 });
       };
-      const client = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: f, remoteConfig: false });
+      const client = new Bivrotha({
+        propertyKey: "pk",
+        storage: mem(),
+        fetch: f,
+        remoteConfig: false,
+      });
       if (c.consent === "granted") await client.setConsent("granted");
       for (const [method, props] of c.calls)
         await (client.suggestions as unknown as Record<string, (p: unknown) => Promise<void>>)[
@@ -40,7 +45,16 @@ describe("suggestions feedback (MK-93, conformance suggestionFeedback)", () => {
             Object.entries(e.attributes).filter(
               ([k]) =>
                 k.startsWith("suggestion_") ||
-                ["feature", "model", "variant", "flag_key", "fields", "edit_distance", "reason", "revenue"].includes(k),
+                [
+                  "feature",
+                  "model",
+                  "variant",
+                  "flag_key",
+                  "fields",
+                  "edit_distance",
+                  "reason",
+                  "revenue",
+                ].includes(k),
             ),
           ),
         ]),
@@ -55,7 +69,12 @@ describe("profile set option (MK-92)", () => {
       urls.push(String(u));
       return new Response(JSON.stringify({ known: true }), { status: 200 });
     };
-    const client = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: f, remoteConfig: false });
+    const client = new Bivrotha({
+      propertyKey: "pk",
+      storage: mem(),
+      fetch: f,
+      remoteConfig: false,
+    });
     await client.setConsent("granted");
     await client.profile({ set: "listing_priors" });
     expect(urls.some((u) => new URL(u).searchParams.get("set") === "listing_priors")).toBe(true);
