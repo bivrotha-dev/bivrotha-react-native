@@ -6,9 +6,9 @@ import {
   parseConfig,
   type RemoteConfig,
   routeTemplate,
+  type Storage,
   segmentScreenTracker,
   setPushToken,
-  type Storage,
   type WireEvent,
 } from "../src/index";
 import { unwire } from "./wire";

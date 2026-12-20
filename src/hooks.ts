@@ -5,8 +5,8 @@ import type {
   Bivrotha,
   EventMap,
   RecItem,
-  RecommendRequest,
   Recommendations,
+  RecommendRequest,
   RegisteredEvents,
 } from "./index.js";
 

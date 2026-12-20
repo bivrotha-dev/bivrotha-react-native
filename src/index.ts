@@ -1,3 +1,6 @@
+import { APP_HEADER, appId as hostAppId } from "./app-id.js";
+import { APP_TOKEN_HEADER, type AppAttestor, AppTokens, isAppTokenRoute } from "./app-token.js";
+import { toWireBatch } from "./batch.js";
 import {
   checkTimeoutMs,
   type ReadMeta,
@@ -5,9 +8,6 @@ import {
   type ServerTiming,
   timeoutQuery,
 } from "./deadline.js";
-import { APP_HEADER, appId as hostAppId } from "./app-id.js";
-import { APP_TOKEN_HEADER, type AppAttestor, AppTokens, isAppTokenRoute } from "./app-token.js";
-import { toWireBatch } from "./batch.js";
 import type {
   LookalikeResponse,
   LookalikeScoreResponse,
@@ -17,6 +17,7 @@ import type {
 } from "./edge-types.gen.js";
 import { type Batch, byteLength, Queue } from "./queue.js";
 import { recommendQuery } from "./recommend-query.js";
+import { opOf, type RequestInfo, type ResponseInfo, sentIds } from "./request-hooks.js";
 import { REGIONS, ROUTES } from "./routes.gen.js";
 import {
   globMatch,
@@ -29,11 +30,11 @@ import {
   sdkVersionNotice,
   versionKilled,
 } from "./rules.js";
-import { opOf, type RequestInfo, type ResponseInfo, sentIds } from "./request-hooks.js";
 import type { Storage } from "./storage.js";
 import { eventTraceparent } from "./trace.js";
 
 export type { RequestInfo, ResponseInfo } from "./request-hooks.js";
+
 /** POST /v1/subscriptions (IN-21). */
 const SUBSCRIPTIONS_ROUTE = "/v1/subscriptions";
 

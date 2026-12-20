@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import whole from "../../conformance.json" with { type: "json" };
-import { Bivrotha, setPushToken, type Storage, type WireEvent } from "../src/index";
+import { Bivrotha, type Storage, setPushToken, type WireEvent } from "../src/index";
 
 const mem = (m = new Map<string, string>()): Storage => ({
   getItem: async (k) => m.get(k) ?? null,
