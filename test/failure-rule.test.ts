@@ -92,9 +92,9 @@ it("throwOnError restores throwing, per client and per call", async () => {
     "unavailable",
   );
   const soft = await mk(async () => errorBody(503, "recommend_unavailable"));
-  await expect(
-    soft.c.recommendations({ slot: "home", throwOnError: true }),
-  ).rejects.toMatchObject({ status: 503 });
+  await expect(soft.c.recommendations({ slot: "home", throwOnError: true })).rejects.toMatchObject({
+    status: 503,
+  });
 });
 
 it("the request carries the timeout less 50 ms: 300 by default, then the client's, then the call's", async () => {

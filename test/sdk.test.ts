@@ -161,7 +161,9 @@ it("revoke purges storage and notifies", async () => {
   expect([...s.m.keys()]).toEqual([]); // queue index, chunks, config cache, ids: all gone
   // the withdrawal is DELETE /v1/consent/self (CS-27), not a consent.revoke event
   expect(e.self.at(-1)).toMatchObject({ method: "DELETE" });
-  expect(e.got.flatMap((x) => x.body.events).map((x) => x.eventName)).not.toContain("consent.revoke");
+  expect(e.got.flatMap((x) => x.body.events).map((x) => x.eventName)).not.toContain(
+    "consent.revoke",
+  );
 });
 
 it("withdrawing personalization tells the edge that purpose only and keeps the queue (CS-35)", async () => {
@@ -171,14 +173,25 @@ it("withdrawing personalization tells the edge that purpose only and keeps the q
   await c.setPersonalization(true);
   await c.setPersonalization(false);
   // with recordConsent (the default) the denial is written to /v1/consent/self, no notice event
-  expect(e.self.at(-1)).toMatchObject({ method: "PUT", body: { purposes: { personalization: false } } });
-  expect(e.got.flatMap((x) => x.body.events).map((x) => x.eventName)).not.toContain("consent.revoke");
+  expect(e.self.at(-1)).toMatchObject({
+    method: "PUT",
+    body: { purposes: { personalization: false } },
+  });
+  expect(e.got.flatMap((x) => x.body.events).map((x) => x.eventName)).not.toContain(
+    "consent.revoke",
+  );
   expect(c.consent).toBe("granted");
 });
 
 it("without recordConsent a partial withdrawal is a consent.revoke notice for that purpose (CS-35)", async () => {
   const e = edge();
-  const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: e.f, logger: quiet, recordConsent: false });
+  const c = new Bivrotha({
+    propertyKey: "pk",
+    storage: mem(),
+    fetch: e.f,
+    logger: quiet,
+    recordConsent: false,
+  });
   await c.setConsent("granted");
   await c.setPersonalization(true);
   await c.setPersonalization(false);
@@ -314,8 +327,7 @@ it.each(runnable)("conformance: $name", async ({ steps, expect: want }) => {
       const ms = st.ms as number;
       if (ms >= 86_400_000) vi.setSystemTime(Date.now() + ms);
       else await vi.advanceTimersByTimeAsync(ms);
-    }
-    else throw new Error(`unknown step ${st.do}`);
+    } else throw new Error(`unknown step ${st.do}`);
   }
   c.destroy();
   if (want.sent) expect(sent.map((x) => x.events.map((e) => e.eventName))).toEqual(want.sent);
@@ -333,14 +345,18 @@ it.each(runnable)("conformance: $name", async ({ steps, expect: want }) => {
     );
   if (want.batchSentAt) {
     expect(sent.length).toBeGreaterThan(0);
-    for (const b of sent) expect(Number.isNaN(Date.parse(String(b.wire.sentAt ?? b.wire.defaults?.sentAt)))).toBe(false);
+    for (const b of sent)
+      expect(Number.isNaN(Date.parse(String(b.wire.sentAt ?? b.wire.defaults?.sentAt)))).toBe(
+        false,
+      );
   }
   if (want.sentAfterOccurredMs !== undefined) {
     expect(sent.length).toBeGreaterThan(0);
     for (const b of sent)
       for (const e of b.events)
         expect(
-          Date.parse(String(b.wire.sentAt ?? b.wire.defaults?.sentAt)) - Date.parse(String(e.occurredAt)),
+          Date.parse(String(b.wire.sentAt ?? b.wire.defaults?.sentAt)) -
+            Date.parse(String(e.occurredAt)),
         ).toBeGreaterThanOrEqual(want.sentAfterOccurredMs);
   }
   if (want.wire) {
@@ -593,35 +609,36 @@ it.each((whole as unknown as { recommend: { cases: LookalikeCase[] } }).recommen
 );
 
 // RC-78: no subject and options a query can carry is GET /v1/recommend; anything else stays a POST.
-it.each(
-  (whole as unknown as { recommendGet: { cases: LookalikeCase[] } }).recommendGet.cases,
-)("conformance recommendGet: $name", async (c) => {
-  const seen: unknown[] = [];
-  const f: typeof fetch = async (u, init) => {
-    const url = new URL(String(u));
-    url.searchParams.delete("k");
-    seen.push({
-      method: init?.method,
-      path: url.pathname,
-      ...(init?.body === undefined ? {} : { body: JSON.parse(String(init.body)) }),
-      ...(url.search ? { query: Object.fromEntries(url.searchParams) } : {}),
+it.each((whole as unknown as { recommendGet: { cases: LookalikeCase[] } }).recommendGet.cases)(
+  "conformance recommendGet: $name",
+  async (c) => {
+    const seen: unknown[] = [];
+    const f: typeof fetch = async (u, init) => {
+      const url = new URL(String(u));
+      url.searchParams.delete("k");
+      seen.push({
+        method: init?.method,
+        path: url.pathname,
+        ...(init?.body === undefined ? {} : { body: JSON.parse(String(init.body)) }),
+        ...(url.search ? { query: Object.fromEntries(url.searchParams) } : {}),
+      });
+      return new Response(JSON.stringify(c.response ?? {}));
+    };
+    const bv = new Bivrotha({
+      propertyKey: "pk",
+      storage: mem(),
+      fetch: f,
+      endpoint: "https://e",
+      remoteConfig: false,
     });
-    return new Response(JSON.stringify(c.response ?? {}));
-  };
-  const bv = new Bivrotha({
-    propertyKey: "pk",
-    storage: mem(),
-    fetch: f,
-    endpoint: "https://e",
-    remoteConfig: false,
-  });
-  await bv.setConsent("granted");
-  const r = await bv.recommendations(c.call.body as never);
-  const want = c.result as { items: { id: string }[] } & Record<string, unknown>;
-  expect(r.recId).toBe(want.recId);
-  expect(r.items.map((i) => i.id)).toEqual(want.items.map((i) => i.id));
-  expect(seen).toEqual([c.request]);
-});
+    await bv.setConsent("granted");
+    const r = await bv.recommendations(c.call.body as never);
+    const want = c.result as { items: { id: string }[] } & Record<string, unknown>;
+    expect(r.recId).toBe(want.recId);
+    expect(r.items.map((i) => i.id)).toEqual(want.items.map((i) => i.id));
+    expect(seen).toEqual([c.request]);
+  },
+);
 
 // RC-79: one rule for failures. One attempt; 429, 5xx, timeout and network failure resolve an empty
 // list with fallback "unavailable"; 400, 401, 403, 404, 413 and 421 throw; throwOnError throws all.

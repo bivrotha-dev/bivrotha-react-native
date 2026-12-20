@@ -1,4 +1,8 @@
-type Wire = { events: Record<string, unknown>[]; defaults?: Record<string, unknown>; sentAt?: string };
+type Wire = {
+  events: Record<string, unknown>[];
+  defaults?: Record<string, unknown>;
+  sentAt?: string;
+};
 
 /** A posted batch body as the edge reads it: `defaults` applied to each event (EV-20), `sentAt` lifted out. */
 export function unwire<T extends Wire>(body: T): T & { sentAt?: string } {

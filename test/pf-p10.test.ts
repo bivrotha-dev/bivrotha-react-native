@@ -20,7 +20,9 @@ function app(role?: string) {
       return new Response("{}", { status: 202 });
     }
     calls.push({ url, method, body });
-    return new Response(JSON.stringify({ wearers: [{ id: "mia", label: "Mia", relation: "child" }] }));
+    return new Response(
+      JSON.stringify({ wearers: [{ id: "mia", label: "Mia", relation: "child" }] }),
+    );
   };
   const bv = new Bivrotha({
     propertyKey: "pk",
@@ -47,7 +49,12 @@ describe("event context and wearers (PF-18, PF-19, PF-20)", () => {
     const [a, b, c, d] = events;
     expect(a?.context).toMatchObject({ role: "buyer" });
     expect(a?.context.forSelf).toBeUndefined();
-    expect(b?.context).toMatchObject({ role: "seller", forSelf: false, recipient: "children", wearer: "mia" });
+    expect(b?.context).toMatchObject({
+      role: "seller",
+      forSelf: false,
+      recipient: "children",
+      wearer: "mia",
+    });
     expect(c?.context).toMatchObject({ role: "staff", forSelf: true });
     expect(d?.context.role).toBe("buyer"); // clearing falls back to the role option
   });
@@ -58,10 +65,18 @@ describe("event context and wearers (PF-18, PF-19, PF-20)", () => {
     expect(calls).toHaveLength(0);
     await bv.setConsent("granted");
     expect(await bv.wearers.list()).toEqual([{ id: "mia", label: "Mia", relation: "child" }]);
-    await bv.wearers.set("mia", { label: "Mia", relation: "child", sizes: { "footwear.size_kids": ["3Y"] } });
+    await bv.wearers.set("mia", {
+      label: "Mia",
+      relation: "child",
+      sizes: { "footwear.size_kids": ["3Y"] },
+    });
     await bv.wearers.remove("mia");
     expect(calls.map((c) => c.method)).toEqual(["GET", "PUT", "DELETE"]);
     expect(calls[1]?.url).toContain("/wearers/mia?k=pk");
-    expect(calls[1]?.body).toEqual({ label: "Mia", relation: "child", sizes: { "footwear.size_kids": ["3Y"] } });
+    expect(calls[1]?.body).toEqual({
+      label: "Mia",
+      relation: "child",
+      sizes: { "footwear.size_kids": ["3Y"] },
+    });
   });
 });

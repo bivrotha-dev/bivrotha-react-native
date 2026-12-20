@@ -1,10 +1,3 @@
-import {
-  checkTimeoutMs,
-  type ReadMeta,
-  readMeta,
-  type ServerTiming,
-  timeoutQuery,
-} from "./deadline.js";
 import { APP_HEADER, appId as hostAppId } from "./app-id.js";
 import { APP_TOKEN_HEADER, type AppAttestor, AppTokens, isAppTokenRoute } from "./app-token.js";
 import { toWireBatch } from "./batch.js";
@@ -17,12 +10,18 @@ import {
   mergePending,
   type PendingConsent,
   type PurposeStatus,
-  selfBody,
   type StoredConsent,
+  selfBody,
   storedStatus,
   wirePurposes,
 } from "./consent.js";
-import { createFirstPartyHandoff } from "./first-party.js";
+import {
+  checkTimeoutMs,
+  type ReadMeta,
+  readMeta,
+  type ServerTiming,
+  timeoutQuery,
+} from "./deadline.js";
 import type {
   LookalikeResponse,
   LookalikeScoreResponse,
@@ -30,8 +29,11 @@ import type {
   PreferencesCleared,
   Profile,
 } from "./edge-types.gen.js";
+import { createFirstPartyHandoff } from "./first-party.js";
 import { type Batch, byteLength, Queue } from "./queue.js";
+import { MAX_QUOTA_REST_MS, MIN_QUOTA_REST_MS, quotaStopOf } from "./quota.js";
 import { recommendQuery } from "./recommend-query.js";
+import { opOf, type RequestInfo, type ResponseInfo, sentIds } from "./request-hooks.js";
 import { REGIONS, ROUTES } from "./routes.gen.js";
 import {
   globMatch,
@@ -44,12 +46,11 @@ import {
   sdkVersionNotice,
   versionKilled,
 } from "./rules.js";
-import { MAX_QUOTA_REST_MS, MIN_QUOTA_REST_MS, quotaStopOf } from "./quota.js";
-import { opOf, type RequestInfo, type ResponseInfo, sentIds } from "./request-hooks.js";
 import type { Storage } from "./storage.js";
 import { eventTraceparent } from "./trace.js";
 
 export type { RequestInfo, ResponseInfo } from "./request-hooks.js";
+
 /** POST /v1/subscriptions (IN-21). */
 const SUBSCRIPTIONS_ROUTE = "/v1/subscriptions";
 
@@ -64,6 +65,7 @@ export type {
   ConsentPurposeName,
   StoredConsent,
 } from "./consent.js";
+
 /** PUT and DELETE: a device records its own person's answer with the public key (CS-27). */
 const CONSENT_SELF = "/v1/consent/self";
 /** `status()`: `wrong_region` once the edge refused the property as pinned to another region. */
@@ -1395,7 +1397,10 @@ async function failed(res: Response, what: string): Promise<never> {
 }
 
 /** The purposes other than analytics, all unknown. */
-const unknownPurposes = (): Record<"advertising" | "measurement" | "personalization", PurposeStatus> => ({
+const unknownPurposes = (): Record<
+  "advertising" | "measurement" | "personalization",
+  PurposeStatus
+> => ({
   advertising: "unknown",
   measurement: "unknown",
   personalization: "unknown",
@@ -2446,22 +2451,17 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     const seen = `${key}\u0000${d.variant}\u0000${bucketId}`;
     // a necessary flag's exposure still needs analytics consent (the SDK's consent status)
     let exposure: Record<string, unknown> | undefined;
-    if (
-      expose &&
-      d.exposure &&
-      subject &&
-      this.#status === "granted" &&
-      !this.#exposed.has(seen)
-    ) {
+    if (expose && d.exposure && subject && this.#status === "granted" && !this.#exposed.has(seen)) {
       this.#exposed.add(seen);
       exposure = {
         flag: key,
         variant: d.variant,
         ...(d.rule_id !== undefined && { rule_id: d.rule_id }),
-        ...(by.startsWith("group:") && !!bucketId && {
-          group_kind: by.slice(6),
-          group_id: bucketId,
-        }),
+        ...(by.startsWith("group:") &&
+          !!bucketId && {
+            group_kind: by.slice(6),
+            group_id: bucketId,
+          }),
       };
     }
     return exposure ? { d, exposure } : { d };
@@ -2786,7 +2786,11 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     } = {},
   ): Promise<LookalikeScoreResponse> {
     if (!seed) throw new Error("lookalikeScore: seed is required");
-    return this.#postJson<LookalikeScoreResponse>(ROUTES.lookalikeScore, { seed, ...o }, "lookalikeScore");
+    return this.#postJson<LookalikeScoreResponse>(
+      ROUTES.lookalikeScore,
+      { seed, ...o },
+      "lookalikeScore",
+    );
   }
 
   async #postJson<T>(
@@ -2857,7 +2861,10 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     if (!this.#canPersonalize()) return null;
     if (o.scope !== undefined && o.scope !== "merged" && o.scope !== "property")
       throw new RangeError('profile: scope is "merged" or "property"');
-    if (o.interestContext !== undefined && !["buy", "sell", "source", "all"].includes(o.interestContext))
+    if (
+      o.interestContext !== undefined &&
+      !["buy", "sell", "source", "all"].includes(o.interestContext)
+    )
       throw new RangeError('profile: interestContext is "buy", "sell", "source" or "all"');
     const q = [`k=${encodeURIComponent(this.#o.propertyKey)}`, "purpose=personalization"];
     if (o.interestContext) q.push(`interestContext=${o.interestContext}`);
@@ -2900,7 +2907,11 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
      * `all`, or a list such as `inferred,network`.
      */
     clear: (o: { source?: string } = {}): Promise<PreferencesCleared | null> =>
-      this.#prefs<PreferencesCleared>("DELETE", undefined, o.source ? `&source=${encodeURIComponent(o.source)}` : ""),
+      this.#prefs<PreferencesCleared>(
+        "DELETE",
+        undefined,
+        o.source ? `&source=${encodeURIComponent(o.source)}` : "",
+      ),
     /**
      * Adds entries to a list preference without sending the whole list (PF-73). An entry may carry
      * its own `weight`, `expiresAt` and `note`; `ttlDays` is how long a `hidden_items` entry
@@ -2952,7 +2963,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    */
   readonly wearers = {
     list: async (): Promise<Wearer[]> =>
-      (((await this.#wearer("GET")) as { wearers?: Wearer[] } | null)?.wearers ?? []),
+      ((await this.#wearer("GET")) as { wearers?: Wearer[] } | null)?.wearers ?? [],
     set: (id: string, wearer: WearerInput) => this.#wearer("PUT", id, wearer),
     remove: (id: string) => this.#wearer("DELETE", id),
   };
@@ -3479,12 +3490,18 @@ function networkTypeOf(t: string | null | undefined): NetworkType | undefined {
   }
 }
 
+export type { AppAttestation, AppAttestor } from "./app-token.js";
 export type { FirstPartyRedeemed } from "./first-party.js";
 export { createFirstPartyHandoff, FIRST_PARTY_PARAM } from "./first-party.js";
-export type { AppAttestation, AppAttestor } from "./app-token.js";
 export type { UseRecommendations } from "./hooks.js";
 export { RecommendationFeed, useRecommendations } from "./hooks.js";
-export type { AppStateLike, ClientLike, LinkingLike, LinkRedeemer, NetInfoLike } from "./lifecycle.js";
+export type {
+  AppStateLike,
+  ClientLike,
+  LinkingLike,
+  LinkRedeemer,
+  NetInfoLike,
+} from "./lifecycle.js";
 export {
   attachLifecycle,
   attributionFromUrl,
