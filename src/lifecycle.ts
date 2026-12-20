@@ -170,6 +170,15 @@ function pushData(p: PushPayload): Record<string, unknown> | undefined {
   return undefined;
 }
 
+/** The ids Bivrotha attached to a notification, as the attributes the push events carry. */
+function pushAttrs(d: Record<string, unknown>): Attrs {
+  const s = (k: string) => (typeof d[k] === "string" && d[k] ? (d[k] as string) : undefined);
+  const attrs: Attrs = { message_id: d.bivrotha_message_id as string };
+  if (s("campaign_id")) attrs.campaign_id = s("campaign_id");
+  if (s("journey_id")) attrs.journey_id = s("journey_id");
+  return attrs;
+}
+
 /**
  * Reports that the person opened a push notification: `push_opened` with the message, journey and
  * step ids Bivrotha put in the notification's data. Pass what your push library gives you when the
@@ -179,11 +188,42 @@ function pushData(p: PushPayload): Record<string, unknown> | undefined {
 export async function trackPushOpened(client: ClientLike, payload: PushPayload): Promise<boolean> {
   const d = pushData(payload);
   if (!d || !on(client, "pushToken")) return false;
-  const s = (k: string) => (typeof d[k] === "string" ? (d[k] as string) : undefined);
-  const attrs: Attrs = { message_id: d.bivrotha_message_id as string };
-  if (s("journey_id")) attrs.journey_id = s("journey_id");
-  if (s("step")) attrs.step = s("step");
+  const attrs = pushAttrs(d);
+  if (typeof d.step === "string" && d.step) attrs.step = d.step;
   await client.track("push_opened", attrs);
+  return true;
+}
+
+/**
+ * Reports that a notification reached the device: `push_received` with the message, campaign and
+ * journey ids Bivrotha put in the notification's data (`channel: "push"`). Call it from the
+ * foreground-notification and background-data handlers of your push library. Resolves false,
+ * sending nothing, for a notification that Bivrotha did not send.
+ */
+export async function pushReceived(client: ClientLike, payload: PushPayload): Promise<boolean> {
+  const d = pushData(payload);
+  if (!d || !on(client, "pushToken")) return false;
+  await client.track("push_received", { ...pushAttrs(d), channel: "push" });
+  return true;
+}
+
+/**
+ * Reports that the person opened the app from a notification: `push_opened` with the message,
+ * campaign and journey ids, and `action` when the person pressed one of its buttons, then
+ * `app_opened` with `from: "push"`. Resolves false, sending nothing, for a notification that
+ * Bivrotha did not send.
+ */
+export async function pushOpened(
+  client: ClientLike,
+  payload: PushPayload,
+  action?: string,
+): Promise<boolean> {
+  const d = pushData(payload);
+  if (!d || !on(client, "pushToken")) return false;
+  const attrs = pushAttrs(d);
+  if (action) attrs.action = action;
+  await client.track("push_opened", attrs);
+  await when(client, "lifecycle", () => client.track("app_opened", { from: "push" }));
   return true;
 }
 
@@ -202,7 +242,9 @@ const when = (client: ClientLike, name: string, run: () => Promise<void>): Promi
  *   the sender's property (the person has to have agreed to personalization here),
  * - with `NetInfo`: nothing is sent and no retry is used up while the device is offline, and the
  *   queue is flushed the moment it is back online (client.setOnline()).
- * Returns a function that removes every listener.
+ * Returns a function that removes every listener. A client has one wiring: a second call (the app's
+ * own, after the automatic one `new Bivrotha()` makes, see `autoLifecycle`) replaces the first and
+ * does not repeat the cold `app_opened`.
  */
 export function attachLifecycle(
   client: ClientLike,
@@ -215,9 +257,13 @@ export function attachLifecycle(
   },
 ): () => void {
   let last = rn.AppState.currentState ?? "active";
+  attached.get(client)?.();
   // `lifecycle` off stops the events, not the config refresh and flush a return to the foreground
   // makes: the switch must be able to come back on.
-  if (on(client, "lifecycle")) void client.track("app_opened", { cold: true });
+  if (on(client, "lifecycle") && !coldOpened.has(client)) {
+    coldOpened.add(client);
+    void client.track("app_opened", { cold: true });
+  }
   const subs = [
     rn.AppState.addEventListener("change", (next) => {
       if (next === "active" && last !== "active")
@@ -252,10 +298,17 @@ export function attachLifecycle(
     });
     subs.push({ remove });
   }
-  return () => {
+  const remove = () => {
     for (const s of subs) s.remove();
+    if (attached.get(client) === remove) attached.delete(client);
   };
+  attached.set(client, remove);
+  return remove;
 }
+
+/** The wiring each client has now, and the clients that already sent their cold app_opened. */
+const attached = new WeakMap<ClientLike, () => void>();
+const coldOpened = new WeakSet<ClientLike>();
 
 /**
  * Screen tracking for React Navigation: pass to NavigationContainer as

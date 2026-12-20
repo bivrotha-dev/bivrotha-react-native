@@ -416,7 +416,24 @@ describe("expo config plugin", () => {
       "NSPrivacyCollectedDataTypeDeviceID",
     ]);
     expect(twice.ios.privacyManifests.NSPrivacyTracking).toBe(false);
-    expect(twice.extra.bivrotha).toEqual({ propertyKey: "pk_1" });
+    expect(twice.extra.bivrotha).toEqual({ propertyKey: "pk_1", app: { name: "app" } });
+  });
+
+  it("writes the app's name, version, build and bundle id for context.app (EV-48)", async () => {
+    const plugin = await load();
+    const ios = plugin({
+      name: "Shop",
+      version: "2.4.1",
+      ios: { buildNumber: "311", bundleIdentifier: "com.example.shop" },
+    });
+    expect(ios.extra.bivrotha).toEqual({
+      app: { name: "Shop", version: "2.4.1", build: "311", namespace: "com.example.shop" },
+    });
+    const android = plugin({ version: "2.4.1", android: { versionCode: 42, package: "com.example.shop" } });
+    expect(android.extra.bivrotha).toEqual({
+      app: { version: "2.4.1", build: "42", namespace: "com.example.shop" },
+    });
+    expect(plugin({}).extra.bivrotha).toEqual({});
   });
 
   it("keeps an app's own tracking declaration", async () => {

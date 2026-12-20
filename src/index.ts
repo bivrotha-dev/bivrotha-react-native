@@ -7,6 +7,7 @@ import {
 } from "./deadline.js";
 import { APP_HEADER, appId as hostAppId } from "./app-id.js";
 import { APP_TOKEN_HEADER, type AppAttestor, AppTokens, isAppTokenRoute } from "./app-token.js";
+import { hostFrom, loadAppVersion, loadNative, startAutoLifecycle } from "./auto-lifecycle.js";
 import { toWireBatch } from "./batch.js";
 import {
   type ConsentAnswer,
@@ -23,6 +24,7 @@ import {
   wirePurposes,
 } from "./consent.js";
 import { createFirstPartyHandoff } from "./first-party.js";
+import type { ClientLike } from "./lifecycle.js";
 import type {
   LookalikeResponse,
   LookalikeScoreResponse,
@@ -467,6 +469,16 @@ export interface Options {
    * is given is sent as `context.app`, `os`, `device` and `surface`.
    */
   host?: HostInfo;
+  /**
+   * Sends the app life-cycle events by itself (EV-48): `app_installed` on the first start of an
+   * install, `app_updated` when the version or build changed, `app_opened` on start (cold) and on
+   * every return to the foreground, `app_backgrounded`, and `deep_link_opened` for links that open
+   * the app. It finds AppState and Linking in `react-native` and fills `context.app` (and, when
+   * `host` is not given, `os` and `device`) from the app's bundle (expo-application,
+   * react-native-device-info or the Expo config plugin). Default true; false leaves all of it to
+   * your own `attachLifecycle` call. Outside React Native (tests, Node) it does nothing.
+   */
+  autoLifecycle?: boolean;
   /** true = "debug". Default "warn" (errors and warnings only). */
   debug?: boolean | LogLevel;
   /** Custom logger; default console. */
@@ -1423,7 +1435,10 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   #accounts: string[] = [];
 
   constructor(o: Options) {
-    this.#o = o;
+    const native = o.autoLifecycle === false ? undefined : loadNative();
+    const app = native ? loadAppVersion() : {};
+    const host = native ? hostFrom(o.host, app, native.Platform) : undefined;
+    this.#o = host ? { ...o, host } : o;
     this.#log = makeLogger(o);
     // Credential kind by prefix (DX-11): never print the key.
     if (o.propertyKey.startsWith("bvk_") || o.propertyKey.startsWith("bvpat_"))
@@ -1463,6 +1478,14 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       this.#init = this.#applyConsent(o.consent, legacyAnswer(o.consent), {}, false).catch(
         (e: unknown) => this.#report("send", e),
       );
+    }
+    if (native) {
+      const given = this.#o.host;
+      startAutoLifecycle(this as unknown as ClientLike, o.storage, native, {
+        ...app,
+        ...(given?.appVersion ? { version: given.appVersion } : {}),
+        ...(given?.appBuild ? { build: given.appBuild } : {}),
+      }).catch((e: unknown) => this.#report("send", e));
     }
   }
 
@@ -3377,6 +3400,8 @@ export type { AppStateLike, ClientLike, LinkingLike, LinkRedeemer, NetInfoLike }
 export {
   attachLifecycle,
   attributionFromUrl,
+  pushOpened,
+  pushReceived,
   routeTemplate,
   screenTracker,
   segmentScreenTracker,

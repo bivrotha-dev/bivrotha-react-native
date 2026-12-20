@@ -6,6 +6,7 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- App life-cycle events (EV-48): the client sends `app_installed`, `app_updated`, `app_opened` and `app_backgrounded` by itself after consent (`autoLifecycle: false` turns it off), fills `context.app` and `context.os` from the bundle, and exports `pushReceived` and `pushOpened`; `trackPushOpened` carries `campaign_id`. The config plugin writes `extra.bivrotha.app`.
 - Property scope (EV-76): `identify` and `traits` take `scope: "property"` (the value belongs to this property only), and `profile({ property: "self" })` reads each trait as this property holds it.
 - Per-purpose consent (CS-27): `setConsent({ analytics, personalization, advertising, measurement }, { noticeVersion, region })`, `consentState()`, and the `recordConsent` option. The answer is written with `PUT /v1/consent/self` (public key) before the first batch; every purpose false is `DELETE /v1/consent/self`, not a `consent.revoke` event. Each event carries the purposes granted so far. The string form `setConsent("granted" | "denied")` still works (`{ analytics: true }` or every purpose false); `setPersonalization(on)` is `setConsent({ personalization: on })`. Types `ConsentAnswer`, `ConsentOptions`, `ConsentPurposeName`.
 - `syncConsent()` and the `storedConsent` option (CS-12): `identify()` and `resume()` read the signed-in person's stored consent and apply it; a local denial wins.
