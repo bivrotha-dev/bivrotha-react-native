@@ -62,7 +62,12 @@ await setPushToken(bvr, fcmToken, "fcm");
 Start with the consent your app already holds, so the first `track()` is not held back:
 
 ```ts
-new Bivrotha({ propertyKey: "bvp_...", storage: AsyncStorage, consent: "granted", personalization: false });
+new Bivrotha({
+  propertyKey: "bvp_...",
+  storage: AsyncStorage,
+  consent: "granted",
+  personalization: false,
+});
 ```
 
 The property must allow native apps: add the origin `native` in the dashboard (Property, App
