@@ -764,6 +764,8 @@ export interface RecItem {
     owner?: string;
     /** `back_in_stock` and `price_dropped`: how the person touched the item (the strongest wins). */
     interaction?: "offered" | "saved" | "viewed";
+    /** The level of the signal behind this item (RC-60): the item itself, its productKey or its cluster. */
+    level?: "item" | "product" | "cluster";
   };
   /** The stated preference keys that lifted this item (a preference rule matched). */
   preferences?: string[];
@@ -1167,6 +1169,8 @@ export interface Recommendations {
   available?: number;
   /** Paged answers (RC-50): the cursor of the next page (send it as `cursor`); absent on the last page. */
   nextCursor?: string;
+  /** The level of the signal behind the first item (RC-60); absent for strategies with no co-signals. */
+  signalLevel?: "item" | "product" | "cluster";
   /** Blended answers (RC-58): how many items each component served. */
   mix?: RecommendMixServed[];
   /** False when the list was built without the person's profile (no consent, or no signal). */
@@ -1291,6 +1295,7 @@ function toRecommendations(
   if (typeof j.toppedUp === "number") out.toppedUp = j.toppedUp;
   if (typeof j.available === "number") out.available = j.available;
   if (j.nextCursor) out.nextCursor = j.nextCursor;
+  if (j.signalLevel) out.signalLevel = j.signalLevel;
   if (j.mix) out.mix = j.mix;
   return out;
 }
