@@ -57,6 +57,13 @@ import {
   versionKilled,
 } from "./rules.js";
 import type { Storage } from "./storage.js";
+import {
+  type SuggestionConvertedProps,
+  type SuggestionEditedProps,
+  type SuggestionProps,
+  type SuggestionRejectedProps,
+  suggestionAttrs,
+} from "./suggestions.js";
 import { type TouchInput, touchAttrs } from "./touch.js";
 import { eventTraceparent } from "./trace.js";
 
@@ -71,6 +78,13 @@ const SUBSCRIPTIONS_ROUTE = "/v1/subscriptions";
 export type { ReadMeta, ServerTiming } from "./deadline.js";
 export type ConsentStatus = "granted" | "denied" | "unknown";
 export type { BivrothaClient } from "./client.gen.js";
+export type {
+  SuggestionConvertedProps,
+  SuggestionEditedProps,
+  SuggestionProps,
+  SuggestionRejectedProps,
+  SuggestionRejectReason,
+} from "./suggestions.js";
 export type {
   ConsentAnswer,
   ConsentOptions,
@@ -3725,6 +3739,27 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
     await this.#track("recommendation_dismissed", { ...p });
   }
 
+  /**
+   * Feedback on generated suggestions (MK-93): a draft, a price or a reply your app wrote for the
+   * user. Send `shown` when it is displayed, one of `accepted`, `edited` or `rejected` for what they
+   * did, and `converted` when it led to an outcome, all with the same `suggestionId`. Send what
+   * changed (`fields`, `editDistance`), never the text.
+   *
+   * @since unreleased
+   */
+  get suggestions() {
+    const send = (event: string) => async (p: SuggestionProps) => {
+      await this.#track(event, suggestionAttrs(p) as Attrs);
+    };
+    return {
+      shown: send("suggestion_shown"),
+      accepted: send("suggestion_accepted"),
+      edited: send("suggestion_edited") as (p: SuggestionEditedProps) => Promise<void>,
+      rejected: send("suggestion_rejected") as (p: SuggestionRejectedProps) => Promise<void>,
+      converted: send("suggestion_converted") as (p: SuggestionConvertedProps) => Promise<void>,
+    };
+  }
+
   /** Re-ranks candidate item ids for this user (`candidateIds` mode); [] without personalization (or the `recommendations` purpose). */
   async recommend(o: {
     candidateIds?: string[];
@@ -3762,6 +3797,12 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
       explainLocale?: string;
       /** With the interests section: drop network interests whose newest signal is older than this bucket (PF-36). */
       networkRecency?: "7d" | "30d" | "90d";
+      /**
+       * Read one installed set of computed traits (MK-92), for example `"listing_priors"`: the
+       * `computed` section and only the traits named `<set>_*`.
+       * @since unreleased
+       */
+      set?: string;
       /** "merged" (default), or "property": only what this property's own events built. */
       scope?: "merged" | "property";
       /** Edge deadline in ms (20..3000): past it the answer is `{known: false, fallback: "deadline"}`. */
@@ -3802,6 +3843,11 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
       if (!["7d", "30d", "90d"].includes(o.networkRecency))
         throw new RangeError('profile: networkRecency is "7d", "30d" or "90d"');
       q.push(`networkRecency=${o.networkRecency}`);
+    }
+    if (o.set !== undefined) {
+      if (!/^[a-z][a-z0-9_]{0,63}$/.test(o.set))
+        throw new RangeError("profile: set is a set name such as listing_priors");
+      q.push(`set=${o.set}`);
     }
     if (o.scope) q.push(`scope=${o.scope}`);
     if (o.afterEvent) {
