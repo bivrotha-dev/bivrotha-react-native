@@ -333,6 +333,8 @@ export interface InAppMessage {
   expiresAt?: string;
   /** Journeys that enrol once per object (an `enrolKey`): the object this message is about, e.g. an item id. */
   enrolKey?: string;
+  /** Only `true`, and only on a message made by a journey test send: badge it, it is not a real send. */
+  test?: boolean;
 }
 
 export interface RetryPolicy {
