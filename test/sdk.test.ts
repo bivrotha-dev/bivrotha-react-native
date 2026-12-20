@@ -60,7 +60,7 @@ const isConfig = (u: unknown) => String(u).includes("/v1/sdk-config");
 /** A recording edge: batches answer `status`; the remote config is `cfg` and is not recorded. */
 function edge(status = 200, cfg: RemoteConfig = {}) {
   const got: { url: string; body: { events: WireEvent[] } }[] = [];
-  const self: { method?: string; body: unknown }[] = []; // PUT and DELETE /v1/consent/self
+  const self: { method?: string | undefined; body: unknown }[] = []; // PUT and DELETE /v1/consent/self
   const f: typeof fetch = async (u, init) => {
     if (String(u).includes("/v1/consent/self")) {
       self.push({ method: init?.method, body: JSON.parse(String(init?.body)) });

@@ -2825,7 +2825,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       await this.recommendations({
         candidateIds: o.candidateIds,
         limit: o.limit ?? 6,
-        surface: o.surface,
+        ...(o.surface === undefined ? {} : { surface: o.surface }),
       })
     ).items;
   }

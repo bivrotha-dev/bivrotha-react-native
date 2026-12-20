@@ -28,7 +28,7 @@ export interface RemoteConfig {
    * it is refused, 422 consent_is_derived). country, subdivision, policyRegion, mode (opt_in|opt_out),
    * defaultPurposes, honorGpc, gpcRemoves, honorDnt, dntRemoves. This SDK stays fail-closed: it does not apply it.
    */
-  consent?: Record<string, unknown>;
+  consent?: Record<string, unknown> & { currentNotice?: string };
   /** Kill switch: false stops all collection for the property. */
   enabled?: boolean;
   /** Events never sent (kill switch per event). Supports `*` globs. */
@@ -59,8 +59,6 @@ export interface RemoteConfig {
   maxAccountsPerDevice?: number;
   /** The property's session timeout in seconds (event policy, 60 to 86400). Absent: 1800. */
   sessionTimeoutSeconds?: number;
-  /** The consent notice version in force for the property (CS-Q7): record consent under it. */
-  consent?: { currentNotice?: string };
   /**
    * Feature switches (lifecycle, screens, deepLinks, pushToken, flags, messages, recommendations).
    * `false` turns a feature off without a store release; a missing key leaves it on.
