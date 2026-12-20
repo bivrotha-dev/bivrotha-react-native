@@ -961,7 +961,9 @@ export type RecommendReasonCode =
   | "sponsored"
   | "bundle_with"
   | "good_price"
-  | "visually_similar";
+  | "visually_similar"
+  | "query_match"
+  | "saved_search";
 
 /** A catalog field `fields` may select; `price` brings `previousPrice` and `currency` with it. */
 export type RecommendField =
@@ -1253,6 +1255,13 @@ export interface RecommendRequest {
   /** Your id of this search: echoed on the answer, and sent as `searchId` on the `searched`,
    * `recommendation_shown` and `recommendation_clicked` events of the search. */
   searchId?: string;
+  /**
+   * `saved_search_matches` (RC-73): only items that matched a saved search after this time (RFC 3339;
+   * default 14 days ago). Send the answer's `nextSince` to read what is new since. Not with another strategy.
+   */
+  since?: string;
+  /** `saved_search_matches`: read only these saved searches (at most 50 ids); default all of the person's. */
+  savedSearchIds?: string[];
   /** Skip this many ranked items before `limit` (0 to 900); with `query`, `candidateIds` or `candidates`. */
   offset?: number;
   /**
@@ -1413,6 +1422,8 @@ export interface Recommendations {
   searchId?: string;
   /** Query and re-rank modes: candidates kept after the filters, before `offset` and `limit`. */
   total?: number;
+  /** `saved_search_matches`: send it as `since` for the next read; absent without consent. */
+  nextSince?: string;
   /** The wearer the ranking used (PF-20) and how fresh its sizes are, 0..1. */
   wearer?: string;
   wearerConfidence?: number;
@@ -1556,6 +1567,7 @@ function toRecommendations(
   if (j.persisted) out.persisted = j.persisted;
   if (j.searchId) out.searchId = j.searchId;
   if (typeof j.total === "number") out.total = j.total;
+  if (j.nextSince) out.nextSince = j.nextSince;
   if (typeof j.toppedUp === "number") out.toppedUp = j.toppedUp;
   if (typeof j.available === "number") out.available = j.available;
   if (j.nextCursor) out.nextCursor = j.nextCursor;
