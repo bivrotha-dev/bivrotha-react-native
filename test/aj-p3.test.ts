@@ -37,7 +37,9 @@ describe("setPushToken marks the install reachable by push (AJ-9, conformance pu
         sent.map((e) => [
           e.eventName,
           Object.fromEntries(
-            Object.entries(e.attributes).filter(([k]) => k === "provider" || k === "token" || k.startsWith("contact.")),
+            Object.entries(e.attributes).filter(
+              ([k]) => k === "provider" || k === "token" || k.startsWith("contact."),
+            ),
           ),
         ]),
       ).toEqual(c.expect.events);

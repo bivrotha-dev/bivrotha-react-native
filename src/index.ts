@@ -1988,22 +1988,17 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     const seen = `${key}\u0000${d.variant}\u0000${bucketId}`;
     // a necessary flag's exposure still needs analytics consent (the SDK's consent status)
     let exposure: Record<string, unknown> | undefined;
-    if (
-      expose &&
-      d.exposure &&
-      subject &&
-      this.#status === "granted" &&
-      !this.#exposed.has(seen)
-    ) {
+    if (expose && d.exposure && subject && this.#status === "granted" && !this.#exposed.has(seen)) {
       this.#exposed.add(seen);
       exposure = {
         flag: key,
         variant: d.variant,
         ...(d.rule_id !== undefined && { rule_id: d.rule_id }),
-        ...(by.startsWith("group:") && !!bucketId && {
-          group_kind: by.slice(6),
-          group_id: bucketId,
-        }),
+        ...(by.startsWith("group:") &&
+          !!bucketId && {
+            group_kind: by.slice(6),
+            group_id: bucketId,
+          }),
       };
     }
     return exposure ? { d, exposure } : { d };
@@ -2144,7 +2139,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     const url = `${this.#base()}${ROUTES.recommend}?k=${encodeURIComponent(this.#o.propertyKey)}`;
     // no subject without a deadline: the answer is the same for everyone, so a GET the edge and the OS
     // may cache (RC-78); with timeoutMs it is a POST (timeoutMs rides in the body)
-    const query = body.subject === undefined && q.timeoutMs === undefined ? recommendQuery(body) : undefined;
+    const query =
+      body.subject === undefined && q.timeoutMs === undefined ? recommendQuery(body) : undefined;
     let serverTiming: ReadMeta["serverTiming"];
     try {
       const res = await (query === undefined
@@ -2223,7 +2219,11 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     } = {},
   ): Promise<LookalikeScoreResponse> {
     if (!seed) throw new Error("lookalikeScore: seed is required");
-    return this.#postJson<LookalikeScoreResponse>(ROUTES.lookalikeScore, { seed, ...o }, "lookalikeScore");
+    return this.#postJson<LookalikeScoreResponse>(
+      ROUTES.lookalikeScore,
+      { seed, ...o },
+      "lookalikeScore",
+    );
   }
 
   async #postJson<T>(
@@ -2312,7 +2312,11 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
      * `all`, or a list such as `inferred,network`.
      */
     clear: (o: { source?: string } = {}): Promise<PreferencesCleared | null> =>
-      this.#prefs<PreferencesCleared>("DELETE", undefined, o.source ? `&source=${encodeURIComponent(o.source)}` : ""),
+      this.#prefs<PreferencesCleared>(
+        "DELETE",
+        undefined,
+        o.source ? `&source=${encodeURIComponent(o.source)}` : "",
+      ),
     /**
      * Adds entries to a list preference without sending the whole list (PF-73). An entry may carry
      * its own `weight`, `expiresAt` and `note`; `ttlDays` is how long a `hidden_items` entry
@@ -2364,7 +2368,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    */
   readonly wearers = {
     list: async (): Promise<Wearer[]> =>
-      (((await this.#wearer("GET")) as { wearers?: Wearer[] } | null)?.wearers ?? []),
+      ((await this.#wearer("GET")) as { wearers?: Wearer[] } | null)?.wearers ?? [],
     set: (id: string, wearer: WearerInput) => this.#wearer("PUT", id, wearer),
     remove: (id: string) => this.#wearer("DELETE", id),
   };

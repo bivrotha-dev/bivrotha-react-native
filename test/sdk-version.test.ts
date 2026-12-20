@@ -25,8 +25,10 @@ const storage = (): Storage => {
   };
 };
 
-const serve = (doc: unknown): typeof fetch => async () =>
-  new Response(JSON.stringify(doc), { status: 200, headers: { etag: '"1"' } });
+const serve =
+  (doc: unknown): typeof fetch =>
+  async () =>
+    new Response(JSON.stringify(doc), { status: 200, headers: { etag: '"1"' } });
 
 describe("version guidance (DX-56)", () => {
   beforeEach(() => resetSdkVersionNotices());

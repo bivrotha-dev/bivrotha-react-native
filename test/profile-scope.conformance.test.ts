@@ -30,7 +30,12 @@ describe("shared conformance suite: profile scope", () => {
         if (url.pathname.startsWith("/v1/profiles/")) seen.push(url);
         return new Response("{}");
       };
-      const bv = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: f, endpoint: "https://e" });
+      const bv = new Bivrotha({
+        propertyKey: "pk",
+        storage: mem(),
+        fetch: f,
+        endpoint: "https://e",
+      });
       await bv.setConsent("granted");
       await bv.setPersonalization(true);
       if (c.error) {
@@ -40,7 +45,8 @@ describe("shared conformance suite: profile scope", () => {
       }
       await bv.profile(c.call.opts);
       expect(seen).toHaveLength(1);
-      for (const [k, v] of Object.entries(c.expect?.query ?? {})) expect(seen[0]?.searchParams.get(k)).toBe(v);
+      for (const [k, v] of Object.entries(c.expect?.query ?? {}))
+        expect(seen[0]?.searchParams.get(k)).toBe(v);
       for (const k of c.expect?.queryAbsent ?? []) expect(seen[0]?.searchParams.has(k)).toBe(false);
     });
   }

@@ -184,7 +184,9 @@ describe("initial consent options", () => {
 
 describe("remote feature switches (MK-79)", () => {
   it("parseConfig keeps boolean switches only", () => {
-    expect(parseConfig({ features: { pushToken: false, screens: true, x: "no" } }).features).toEqual({
+    expect(
+      parseConfig({ features: { pushToken: false, screens: true, x: "no" } }).features,
+    ).toEqual({
       pushToken: false,
       screens: true,
     });

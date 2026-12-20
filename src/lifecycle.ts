@@ -83,7 +83,9 @@ export function setPushToken(
   if (!on(client, "pushToken")) return Promise.resolve(); // switched off in the remote config
   const send = async () => {
     if (token) await client.track("$push_token", { provider, token });
-    await client.track("identify", { "contact.push_token_present": token !== null && token !== "" });
+    await client.track("identify", {
+      "contact.push_token_present": token !== null && token !== "",
+    });
   };
   return send();
 }
