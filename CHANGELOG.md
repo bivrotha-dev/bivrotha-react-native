@@ -6,6 +6,7 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- The current visit (RC-67): `recommendations()` sends the last 20 item events `track()` saw (kept in memory) as `context.events`, only while the person allows personalization and never over a `context` of your own; `rules.sessionBlend`, reason code `session` and source `request_context`. The lookalike `context` takes `landingCategory`, `landingItemId` and `landingOwner` (RC-98) and the events `saved`, `offer_made`, `followed_owner` and `filtered` (RC-99).
 - Vector search (RC-62): `recommend` takes the strategy `visually_similar` (reason code `visually_similar`), `vector` (`{ space?, values?, text? }`: search by photo or by words), `weights.vectors` and `rules.vectorBlend`; the answer's `fallback` may be `no_vector`.
 - Profile read option `networkRecency` (`7d`, `30d`, `90d`) drops network interests whose newest signal is older (PF-36).
 - Sessions that survive a restart (DX-48): while consent is granted the session `{ id, at }` is stored under `bvr_sid`; a restart inside `sessionTimeoutMs` (or the property's `sessionTimeoutSeconds`) keeps the id, `reset()` and a withdrawal remove it. `bv.sessionId()` reads the current id. `routeTracker(client)(pathname, segments?)` for any file-based router: `client.screen(segments.join("/"), { path })`, once per change. `@bivrotha/react/client` gets `useScreenTracking(pathname, segments?, attrs?)`.
