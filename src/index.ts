@@ -2840,6 +2840,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       explain?: boolean | "display";
       /** With `explain: "display"`: the language of `reasonText` (BCP 47; en, es, fr, de, it, pt, nl, ja; default en). */
       locale?: string;
+      /** With `explain: true`: also `reasonText` and `reasonKind` on each explained value, in this locale (PF-103). */
+      explainLocale?: string;
       /** "merged" (default), or "property": only what this property's own events built. */
       scope?: "merged" | "property";
       /** Edge deadline in ms (20..3000): past it the answer is `{known: false, fallback: "deadline"}`. */
@@ -2865,6 +2867,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     if (o.keys?.length) q.push(`keys=${encodeURIComponent(o.keys.join(","))}`);
     if (o.explain) q.push(`explain=${o.explain === "display" ? "display" : "1"}`);
     if (o.locale) q.push(`locale=${encodeURIComponent(o.locale)}`);
+    if (o.explainLocale) q.push(`explainLocale=${encodeURIComponent(o.explainLocale)}`);
     if (o.scope) q.push(`scope=${o.scope}`);
     if (o.afterEvent) {
       q.push(`afterEvent=${encodeURIComponent(o.afterEvent)}`);
