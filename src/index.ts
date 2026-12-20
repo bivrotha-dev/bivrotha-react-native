@@ -705,7 +705,16 @@ export interface RecItem {
   /** Re-rank with `personalWeight` or `candidates[].score`: the two sides of the blend, each 0..1. */
   scores?: { caller: number; personal: number; query?: number };
   /** "Because you viewed X": `code` (trending, similar, ...), `text`, anchor `itemId`. */
-  reason?: { code?: RecommendReasonCode; text?: string; itemId?: string; matched?: string[] };
+  reason?: {
+    code?: RecommendReasonCode;
+    text?: string;
+    itemId?: string;
+    matched?: string[];
+    /** `followed_owner`: the owner of this item that the subject follows. */
+    owner?: string;
+    /** `back_in_stock` and `price_dropped`: how the person touched the item (the strongest wins). */
+    interaction?: "offered" | "saved" | "viewed";
+  };
   /** The stated preference keys that lifted this item (a preference rule matched). */
   preferences?: string[];
   /** `true` on an item `topUp` added from a fallback strategy; its `reason.code` says which. */
@@ -814,7 +823,8 @@ export type RecommendReasonCode =
   | "pinned"
   | "candidate"
   | "stated_preference"
-  | "interest";
+  | "interest"
+  | "followed_owner";
 
 /** A catalog field `fields` may select; `price` brings `previousPrice` and `currency` with it. */
 export type RecommendField =
@@ -854,6 +864,75 @@ export type RecommendAlwaysField =
   | "source"
   | "asOf";
 
+/** What a person can follow (`preferences.follow`); each kind is one stored list. */
+export type FollowKind = "owner" | "brand" | "category";
+const FOLLOW_KEYS: Record<FollowKind, string> = {
+  owner: "followed_owners",
+  brand: "followed_brands",
+  category: "followed_categories",
+};
+function followKey(kind: FollowKind): string {
+  const k = FOLLOW_KEYS[kind];
+  if (!k) throw new TypeError("follow: kind must be owner, brand or category");
+  return k;
+}
+
+/** A number range for an attribute match: at least one bound. */
+export interface RecommendRange {
+  gte?: number;
+  gt?: number;
+  lte?: number;
+  lt?: number;
+}
+
+/** One value of `filters.attributes`: a scalar (equal), a list of up to 100 (any of) or a number range. */
+export type RecommendAttributeMatch =
+  | string
+  | number
+  | boolean
+  | Array<string | number | boolean>
+  | RecommendRange;
+
+/** The filters of a recommend request (docs/recommendations.md, "Every filter, and how it matches"). */
+export interface RecommendFilters {
+  priceMin?: number;
+  priceMax?: number;
+  currency?: string;
+  /** A category also covers the ones below it: `Shoes` matches `Shoes > Running`, not `Shoestring`. */
+  categories?: string[];
+  brands?: string[];
+  owners?: string[];
+  locale?: string;
+  /** Per attribute: a value, a list (any of) or a range `{gte, gt, lte, lt}`. */
+  attributes?: Record<string, RecommendAttributeMatch>;
+  /** Drops an item whose attribute matches any entry. */
+  excludeAttributes?: Record<string, RecommendAttributeMatch>;
+  excludeOwners?: string[];
+  excludeBrands?: string[];
+  excludeCategories?: string[];
+  /** RFC 3339: only items listed at or after it. */
+  createdSince?: string;
+  /** `true`: only items with an image; `false`: only items without. */
+  hasImage?: boolean;
+  inStock?: boolean;
+  excludeSeen?: boolean;
+  excludePurchased?: boolean;
+  excludeIds?: string[];
+  /**
+   * Keep only items the person viewed, saved or made an offer on within `seenWithinDays`. Needs
+   * consent: with no subject or no consent the answer is empty (`fallback` `no_subject` or
+   * `no_consent`) and `fallbacks` defaults to `[]`. Allowed with `back_in_stock`, `price_dropped`,
+   * `newest`, `popular` and `trending`.
+   */
+  interactedOnly?: ("viewed" | "saved" | "offered")[];
+  /** How far back a view, save or offer counts (1 to 365, default 30). */
+  seenWithinDays?: number;
+  /** How far back a purchase counts for `excludePurchased` (1 to 400, default 365). */
+  purchasedWithinDays?: number;
+  knownOnly?: boolean;
+  strict?: boolean;
+}
+
 /** The one recommend body (docs/recommendations.md). Every field is optional. */
 export interface RecommendRequest {
   /**
@@ -865,7 +944,7 @@ export interface RecommendRequest {
   slot?: string;
   catalog?: string;
   /** for_you, similar, bought_together, viewed_together, trending, new_for_you, recently_viewed,
-   * popular_in_segment, back_in_stock, price_dropped, popular, newest, recently_updated, lookalike (kebab case accepted). */
+   * popular_in_segment, back_in_stock, price_dropped, popular, newest, recently_updated, lookalike, from_followed (kebab case accepted). */
   strategy?: string;
   /**
    * Lookalike strategy only: the first request and session (referrer, utm {source, medium,
@@ -897,8 +976,9 @@ export interface RecommendRequest {
   seenIds?: string[];
   /** Rank for one of the person's wearers (PF-20): its sizes stand in for the person's own. */
   wearer?: string;
-  /** Sent as-is: see docs/recommendations.md section 6 (`knownOnly` drops ids the catalog does not hold). */
-  filters?: Record<string, unknown>;
+  /** Sent as-is: see docs/recommendations.md, "Every filter, and how it matches" (`knownOnly` drops ids the catalog does not hold; `interactedOnly`, `seenWithinDays` and `purchasedWithinDays` choose whose history counts). */
+  filters?: RecommendFilters | Record<string, unknown>;
+  /** pin, boost, bury, diversity; a boost or bury entry is `{field, value, weight}` or, naming a stated list, `{preference, field, weight}`. */
   rules?: Record<string, unknown>;
   /**
    * Re-rank mode (needs `candidateIds` or `candidates`): blend your order with the personal ranking,
@@ -2858,6 +2938,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     o: {
       subject?: { anonymousId?: string; accountId?: string } | null;
       context?: Record<string, unknown> | null;
+      /** Also answer `explain` (the closest dimensions) and `explainValues`. */
+      explain?: boolean;
     } = {},
   ): Promise<LookalikeScoreResponse> {
     if (!seed) throw new Error("lookalikeScore: seed is required");
@@ -3009,6 +3091,17 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     /** Hides items: recommendations never show them to this user (`hidden_items`). */
     hide: (ids: string | string[], o: { ttlDays?: number } = {}) =>
       this.preferences.add("hidden_items", ids, o),
+    /** Recommendations never show items of these owners (sellers, authors; `hidden_owners`, up to 5,000). */
+    hideOwner: (owners: string | string[]) => this.preferences.add("hidden_owners", owners),
+    /**
+     * Follows owners, brands or categories (`followed_owners`, `followed_brands`, `followed_categories`,
+     * up to 5,000 each): `from_followed` and a recommend rule with `preference` read them with consent.
+     */
+    follow: (kind: FollowKind, ids: string | string[]) =>
+      this.preferences.add(followKey(kind), ids),
+    /** Stops following: removes the values from the list `follow` wrote. */
+    unfollow: (kind: FollowKind, ids: string | string[]) =>
+      this.preferences.remove(followKey(kind), ids),
     /** A page of the hide list, newest first; `cursor` is the previous page's `nextCursor`. */
     hiddenItems: (o: { cursor?: string; limit?: number } = {}) =>
       this.#prefs(
