@@ -840,6 +840,12 @@ export type RecommendAlwaysField =
 
 /** The one recommend body (docs/recommendations.md). Every field is optional. */
 export interface RecommendRequest {
+  /**
+   * The language of `reason.text`: a BCP 47 tag (en, es, fr, de, it, pt, nl, ja ship; `pt-BR` reads as
+   * `pt`, anything else as `en`). The texts are the org's explanation templates (MK-98). Without it
+   * the default English texts are returned. Not the item `filters.locale`.
+   */
+  locale?: string;
   slot?: string;
   catalog?: string;
   /** for_you, similar, bought_together, viewed_together, trending, new_for_you, recently_viewed,
@@ -2758,7 +2764,10 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     o: {
       include?: string[];
       keys?: string[];
-      explain?: boolean;
+      /** `"display"`: one sentence per value (`reasonText`) and no evidence, safe to show to the person (MK-98). */
+      explain?: boolean | "display";
+      /** With `explain: "display"`: the language of `reasonText` (BCP 47; en, es, fr, de, it, pt, nl, ja; default en). */
+      locale?: string;
       /** "merged" (default), or "property": only what this property's own events built. */
       scope?: "merged" | "property";
       /** Edge deadline in ms (20..3000): past it the answer is `{known: false, fallback: "deadline"}`. */
@@ -2782,7 +2791,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     if (o.interestContext) q.push(`interestContext=${o.interestContext}`);
     if (o.include?.length) q.push(`include=${encodeURIComponent(o.include.join(","))}`);
     if (o.keys?.length) q.push(`keys=${encodeURIComponent(o.keys.join(","))}`);
-    if (o.explain) q.push("explain=1");
+    if (o.explain) q.push(`explain=${o.explain === "display" ? "display" : "1"}`);
+    if (o.locale) q.push(`locale=${encodeURIComponent(o.locale)}`);
     if (o.scope) q.push(`scope=${o.scope}`);
     if (o.afterEvent) {
       q.push(`afterEvent=${encodeURIComponent(o.afterEvent)}`);
