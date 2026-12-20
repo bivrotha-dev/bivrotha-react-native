@@ -712,6 +712,8 @@ export interface RecItem {
     matched?: string[];
     /** `followed_owner`: the owner of this item that the subject follows. */
     owner?: string;
+    /** `back_in_stock` and `price_dropped`: how the person touched the item (the strongest wins). */
+    interaction?: "offered" | "saved" | "viewed";
   };
   /** The stated preference keys that lifted this item (a preference rule matched). */
   preferences?: string[];
@@ -905,6 +907,17 @@ export interface RecommendFilters {
   excludeSeen?: boolean;
   excludePurchased?: boolean;
   excludeIds?: string[];
+  /**
+   * Keep only items the person viewed, saved or made an offer on within `seenWithinDays`. Needs
+   * consent: with no subject or no consent the answer is empty (`fallback` `no_subject` or
+   * `no_consent`) and `fallbacks` defaults to `[]`. Allowed with `back_in_stock`, `price_dropped`,
+   * `newest`, `popular` and `trending`.
+   */
+  interactedOnly?: ("viewed" | "saved" | "offered")[];
+  /** How far back a view, save or offer counts (1 to 365, default 30). */
+  seenWithinDays?: number;
+  /** How far back a purchase counts for `excludePurchased` (1 to 400, default 365). */
+  purchasedWithinDays?: number;
   knownOnly?: boolean;
   strict?: boolean;
 }
@@ -952,7 +965,7 @@ export interface RecommendRequest {
   seenIds?: string[];
   /** Rank for one of the person's wearers (PF-20): its sizes stand in for the person's own. */
   wearer?: string;
-  /** Sent as-is: see docs/recommendations.md, "Every filter, and how it matches" (`knownOnly` drops ids the catalog does not hold). */
+  /** Sent as-is: see docs/recommendations.md, "Every filter, and how it matches" (`knownOnly` drops ids the catalog does not hold; `interactedOnly`, `seenWithinDays` and `purchasedWithinDays` choose whose history counts). */
   filters?: RecommendFilters | Record<string, unknown>;
   /** pin, boost, bury, diversity; a boost or bury entry is `{field, value, weight}` or, naming a stated list, `{preference, field, weight}`. */
   rules?: Record<string, unknown>;
