@@ -803,7 +803,13 @@ export interface RecItem {
   source?: "first_party" | "profile_interests" | "catalog";
   asOf?: string;
   /** Catalog fields as returned (title, url, image, price, currency, ...), when any. */
-  fields?: Record<string, unknown>;
+  fields?: Record<string, unknown> & {
+    /** The item's usual price in its currency, as sent or computed (with `fields: ["referencePrice"]`). */
+    referencePrice?: number;
+    /** price / referencePrice; below 1 is under the usual price (with `fields: ["priceVsReference"]`). */
+    priceVsReference?: number;
+    productKey?: string;
+  };
 }
 
 /** A strategy `fallbacks` may name: none reads the person's own data. */
@@ -908,7 +914,8 @@ export type RecommendReasonCode =
   | "more_from_owner"
   | "exploration"
   | "sponsored"
-  | "bundle_with";
+  | "bundle_with"
+  | "good_price";
 
 /** A catalog field `fields` may select; `price` brings `previousPrice` and `currency` with it. */
 export type RecommendField =
@@ -946,8 +953,57 @@ export type RecommendField =
   | "authenticity"
   | "riskScore"
   | "ownerStatus"
-  | "ownerRating";
+  | "ownerRating"
+  | "referencePrice"
+  | "priceVsReference";
 
+/** The bounds of a rule `range`: at least one; numbers, or times (RFC 3339 text or unix seconds) on createdAt, updatedAt and restockedAt. */
+export interface RecommendRuleRange {
+  gte?: number | string;
+  gt?: number | string;
+  lte?: number | string;
+  lt?: number | string;
+}
+
+/** A boost or bury entry: `value`, `values`, `range` or `decay` on `field` (or `preference`, naming a stated list), with a `weight`. */
+export interface RecommendRule {
+  field: string;
+  value?: string;
+  values?: string[];
+  range?: RecommendRuleRange;
+  /** createdAt, updatedAt or restockedAt: a half-life from `1h` to `365d` (units h, d, w). */
+  decay?: string;
+  /** With price, previousPrice or referencePrice: ISO 4217; other currencies never match. */
+  currency?: string;
+  preference?: string;
+  weight?: number;
+  op?: "eq" | "lt" | "lte" | "gt" | "gte";
+}
+
+/** The `rules` of a recommend request. */
+export interface RecommendRules {
+  pin?: string[];
+  boost?: RecommendRule[];
+  bury?: RecommendRule[];
+  /** One rule or a list of up to 5, all enforced together (RC-55). */
+  diversity?:
+    | { field: string; max?: number; minGap?: number }
+    | Array<{ field: string; max?: number; minGap?: number }>;
+  countOwnerInteractions?: boolean;
+  perSubjectDailyCap?: number;
+  /** `groupId` (default): one item per variation group; `none`: every member (RC-29). */
+  collapse?: "groupId" | "none";
+  /** That share (0 to 0.5) of the list is catalog items the strategy did not rank, flagged `exploration` (RC-Q4). */
+  explore?: { share: number };
+  /** Shown too often without a click: demote or leave out (needs the org's impression memory). */
+  fatigue?: { after: number; withinDays: number; weight?: number; exclude?: boolean };
+  /** How much the price and condition the person tends to pick lift an item (0 to 1; defaults 0.4 and 0.2; 0 turns a part off). */
+  affinity?: { price?: number; condition?: number };
+  /** The weight of the stated brand and size (0 to 5, default 0.5); `perField` lifts brand and size separately. */
+  statedPreference?: { weight?: number; perField?: boolean };
+  /** `false` keeps the network's interests out of the ranking. Sending `rules` replaces the slot's rules, so repeat it. */
+  networkInterests?: boolean;
+}
 /** Answered with every item whatever `fields` selects. */
 export type RecommendAlwaysField =
   | "id"
@@ -1005,6 +1061,10 @@ export type RecommendAttributeMatch =
 export interface RecommendFilters {
   priceMin?: number;
   priceMax?: number;
+  /** Keep items priced at least this share of their `referencePrice` (0.8 = at most 20% under). An item with no reference price does not pass. */
+  priceVsReferenceMin?: number;
+  /** Keep items priced at most this share of their `referencePrice` (0.8 = at least 20% under). */
+  priceVsReferenceMax?: number;
   currency?: string;
   /** A category also covers the ones below it: `Shoes` matches `Shoes > Running`, not `Shoestring`. */
   categories?: string[];
@@ -1102,12 +1162,6 @@ export interface RecommendRequest {
   wearer?: string;
   /** Sent as-is: see docs/recommendations.md, "Every filter, and how it matches" (`knownOnly` drops ids the catalog does not hold; `interactedOnly`, `seenWithinDays` and `purchasedWithinDays` choose whose history counts). */
   filters?: RecommendFilters | Record<string, unknown>;
-  /**
-   * pin, boost, bury, diversity (one rule or a list of up to 5 `{field, max?, minGap?}`: `max` is a hard cap per value, `minGap` keeps that many items between two of one value), collapse (`groupId`, the default: one item per variation group; `none`: every member), `explore: {share}` (0 to 0.5, items the strategy did not rank, flagged `exploration`); a boost or bury entry is `{field, value, weight}` or, naming a stated list, `{preference, field, weight}`.
-   * `fatigue` (RC-68): `{after, withinDays, weight?, exclude?}` demotes, or leaves out, an item shown `after` times
-   * within `withinDays` days and never clicked; it needs the org's impression memory and consent, else `warnings` has `fatigue_inactive`.
-   */
-  rules?: Record<string, unknown>;
   /**
    * Paid candidates placed at fixed 1-based positions among the organic items (RC-69):
    * `{candidates: [{id, bid?}], positions, minRelevance?, max?}`. Placed items have `sponsored: true` and
@@ -1291,6 +1345,8 @@ export interface Recommendations {
   /** The wearer the ranking used (PF-20) and how fresh its sizes are, 0..1. */
   wearer?: string;
   wearerConfidence?: number;
+  /** `true` when the network's interests took part in the ranking (RC-Q9). */
+  networkInterests?: boolean;
   items: RecItem[];
   /** Candidates the edge left out, and why (re-rank mode). */
   removed?: RemovedItem[];
@@ -1418,6 +1474,7 @@ function toRecommendations(
   if (typeof j.personalized === "boolean") out.personalized = j.personalized;
   if (j.wearer) out.wearer = j.wearer;
   if (typeof j.wearerConfidence === "number") out.wearerConfidence = j.wearerConfidence;
+  if (typeof j.networkInterests === "boolean") out.networkInterests = j.networkInterests;
   if (j.removed) out.removed = j.removed;
   if (j.scope) out.scope = j.scope;
   if (j.sessionApplied !== undefined) out.sessionApplied = j.sessionApplied;
