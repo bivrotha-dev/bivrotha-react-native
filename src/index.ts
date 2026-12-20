@@ -1175,6 +1175,8 @@ export interface Recommendations {
   nextCursor?: string;
   /** The level of the signal behind the first item (RC-60); absent for strategies with no co-signals. */
   signalLevel?: "item" | "product" | "cluster";
+  /** The catalog the answer was read from (RC-28); put it on the item events of its items. */
+  catalog?: string;
   /** Blended answers (RC-58): how many items each component served. */
   mix?: RecommendMixServed[];
   /** False when the list was built without the person's profile (no consent, or no signal). */
@@ -1214,6 +1216,8 @@ export interface RecommendationShownProps {
   viewedItemIds?: string[];
   /** The `searchId` of the search that produced the list (RC-72). */
   searchId?: string;
+  /** The catalog the props' item ids belong to (RC-28): from the answer's `catalog`; send it when two catalogs share ids. */
+  catalog?: string;
 }
 
 /**
@@ -1229,6 +1233,8 @@ export interface RecommendationClickedProps {
   position?: number;
   /** The `searchId` of the search that produced the list (RC-72). */
   searchId?: string;
+  /** The catalog the props' item ids belong to (RC-28): from the answer's `catalog`; send it when two catalogs share ids. */
+  catalog?: string;
 }
 
 /** A candidate the edge left out of a recommendation. */
