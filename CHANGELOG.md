@@ -6,6 +6,7 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- `riskFlagAttrs(action, key, input)` and `RISK_FLAG_EVENTS` (MK-102, MK-P56) build the attributes and name the events of a risk flag move (`set`, `corroborate`, `clear`), in the shape the browser and Node SDKs share. The app never sends them on its own.
 - The current visit (RC-67): `recommendations()` sends the last 20 item events `track()` saw (kept in memory) as `context.events`, only while the person allows personalization and never over a `context` of your own; `rules.sessionBlend`, reason code `session` and source `request_context`. The lookalike `context` takes `landingCategory`, `landingItemId` and `landingOwner` (RC-98) and the events `saved`, `offer_made`, `followed_owner` and `filtered` (RC-99).
 - Exposure epoch (AJ-83): a flag's `epoch` (raised each time an experiment on it starts or resumes) is part of the exposure memory's key, so a new epoch sends each `$exposure` again.
 - Vector search (RC-62): `recommend` takes the strategy `visually_similar` (reason code `visually_similar`), `vector` (`{ space?, values?, text? }`: search by photo or by words), `weights.vectors` and `rules.vectorBlend`; the answer's `fallback` may be `no_vector`.
