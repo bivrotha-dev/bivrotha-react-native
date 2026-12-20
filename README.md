@@ -51,11 +51,10 @@ attachLifecycle(bvr, { AppState, Linking }); // app_opened, app_backgrounded (+ 
 //   attachLifecycle(bvr, { AppState, Linking, NetInfo });
 
 // From your consent screen (or the ATT / UMP result):
-await bvr.setConsent("granted"); // "denied" drops events; revoking purges the disk queue
-await bvr.setPersonalization(true); // needed for flags, features and recommendations
+await bvr.setConsent(["analytics", "personalization"]); // exactly these are granted; [] withdraws and purges the disk queue
 
 await bvr.track("listing_viewed", { listingId: "l_1" });
-await bvr.identify("acct_123");
+await bvr.identify({ accountId: "acct_123" }, { plan: "pro" });
 await setPushToken(bvr, fcmToken, "fcm");
 ```
 
@@ -110,7 +109,7 @@ const nav = useNavigationContainerRef();
 ## Personalization
 
 ```ts
-const variant = await bvr.variant("checkout_v2", { fallback: "control" }); // local evaluation, one $exposure event
+const variant = await bvr.flag("checkout_v2", { fallback: "control" }); // local evaluation, one $exposure event
 const interests = await bvr.features(["affinity:*", "intent"]); // { "affinity:commerce.fashion": 0.7, intent: 2 }
 const ranked = await bvr.recommend({ candidateIds: ["l_1", "l_2", "l_3"], limit: 2 });
 // The one recommend body (docs/recommendations.md). Non-personal until personalization is on.
@@ -125,7 +124,53 @@ All three fail closed (fallback, `{}`, `[]`) with no network call unless analyti
 `granted` **and** personalization is on. Flags are read once from `GET /v1/flags` and evaluated on
 the device with the same FNV-1a bucketing as the engine, so a user sees the same variant everywhere.
 
+## Hooks
+
+`Bivrotha` is a `BivrothaClient`, the contract the browser and Node clients share, so the hooks of
+`@bivrotha/react` work with it and no browser code reaches your bundle:
+
+```tsx
+// npm i @bivrotha/react
+import { BivrothaProvider, useFlag, useProfile, useRecommendations } from "@bivrotha/react/client";
+
+<BivrothaProvider client={bvr}>
+  <App />
+</BivrothaProvider>;
+
+const variant = useFlag("checkout_v2", "control"); // "control" and no request until personalization is granted
+const items = useRecommendations({ candidateIds: ["l_1", "l_2"] }); // [] until then
+```
+
+After `bvr.setConsent(["analytics", "personalization"])` the hooks read `GET /v1/flags` and `POST
+/v1/recommend` and render again; after a revoke they show the fallbacks. `useFlagValue`,
+`useConsent` and `useTrack` come from the same entry.
+
+## Deprecated names
+
+Still working for 12 months (see [the deprecation policy](https://bivrotha.com/docs/deprecation-policy));
+each warns once per process with its code.
+
+| Deprecated                               | Code        | Use                                        |
+| ---------------------------------------- | ----------- | ------------------------------------------ |
+| `variant(key, opts)`                     | BV-DEP-0016 | `flag(key, opts)`                          |
+| `value(key, fallback, opts)`             | BV-DEP-0017 | `flagValue(key, fallback, opts)`           |
+| `consent`                                | BV-DEP-0018 | `consentState().analytics`                 |
+| `personalization`                        | BV-DEP-0019 | `consentState().personalization`           |
+| `setPersonalization(on)`                 | BV-DEP-0020 | `setConsent(purposes)`                     |
+| `setConsent("granted" \| "denied")`      | BV-DEP-0021 | `setConsent(purposes)`                     |
+| `identify("acct_123")`                   | BV-DEP-0022 | `identify({ accountId: "acct_123" })`      |
+
 ## Consent per purpose
+
+`setConsent(purposes)` takes the list of purposes the person granted: exactly those are granted and
+every other one is denied, so `setConsent([])` is a withdrawal. `analytics`, `personalization`,
+`advertising`, `measurement` and `recommendations` can be listed; `security` is always on, and a
+purpose only a server grants (`research`, `clean_room`, `messaging`) or an unknown name throws a
+`RangeError`. The grant is stored under `bvr_pz` as a JSON list. The remote config `purposes` map
+says which purpose an event name needs (default `analytics`); an event whose purpose is not granted
+is dropped.
+
+The object form below changes only the purposes it names.
 
 ```ts
 await bv.setConsent({ analytics: true, personalization: true, advertising: false }, { noticeVersion: "app-3" });
@@ -139,7 +184,7 @@ from a device. Each event carries the purposes granted so far. Once the device h
 needs a visitor token: mint it on your server (`POST /v1/visitor-tokens`) and pass it as the
 `visitorToken` option (string or function); without it the edge answers `401 visitor_token_required`
 and the SDK reports a permanent 401. `recordConsent: false` keeps the old
-`consent.revoke` event. `setConsent("granted" | "denied")` still works.
+`consent.revoke` event. `setConsent("granted" | "denied")` still works (deprecated).
 
 With `storedConsent: true`, `identify()` and `resume()` call `syncConsent()`, which applies the signed-in
 person's stored answer on this device (a local denial wins).
@@ -302,9 +347,8 @@ takes anything with `runAsync`, `getFirstAsync` and `execAsync`, and keeps every
 | Member                                                                                                             | Purpose                                                                     |
 | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
 | `new Bivrotha<Events>({ propertyKey, storage, ...options })`                                                       | client; options below                                                       |
-| `setConsent(s)`, `consent`                                                                                         | analytics consent: `"unknown" \| "granted" \| "denied"`                     |
-| `setPersonalization(on)`, `personalization`                                                                        | personalization purpose (persisted while granted)                           |
-| `track(name, attrs?)`, `screen(name, attrs?)`, `identify(accountId)`, `reset()`, `flush()`                         | collection                                                                  |
+| `setConsent(purposes)`, `consentState()`, `on("consent" \| "flags" \| "profile", fn)`                              | the purposes the person granted; the answer per purpose; subscribe          |
+| `track(name, attrs?)`, `screen(name, attrs?)`, `identify({ accountId }, traits?)`, `reset()`, `flush()`            | collection; `flush()` resolves `{ sent, pending }`                          |
 | `setOnline(online)`, `resume()`, `destroy()`                                                                       | connectivity input; foreground (config + flush); stop timer and sends       |
 | `alias(previousId)`, `group(id, traits?)`                                                                          | alias and group (`$group_id` on later events)                               |
 | `refreshConfig()`, `config`                                                                                        | `GET /v1/sdk-config` now; the config in force (see Remote config on mobile) |
@@ -312,7 +356,7 @@ takes anything with `runAsync`, `getFirstAsync` and `execAsync`, and keeps every
 | `preferences.get()`, `.set(values)`, `.clear()`                                                                    | `/v1/profiles/{subject}/preferences` (analytics consent)                    |
 | `messages.list({ limit })`, `messages.markRead(ids)`                                                               | `/v1/profiles/{subject}/messages[/read]`                                    | in-app journey messages; analytics consent is enough |
 | `maxAccountsPerDevice` option (default 3)                                                                          | shared devices: past the cap, a fresh anonymous id                          |
-| `variant(key, { segments?, fallback? })`, `refreshFlags()`                                                         | feature flags                                                               |
+| `flag(key, { segments?, fallback? })`, `flagValue(key, fallback)`, `refreshFlags()`                                | feature flags                                                               |
 | `features(globs)`, `recommendations(body)`, `recommend({ candidateIds, limit? })`                                  | profile and recommendations (the one recommend body)                        |
 | `attachLifecycle(client, { AppState, Linking?, NetInfo? })`, `screenTracker`, `setPushToken`, `attributionFromUrl` | React Native glue                                                           |
 | `mmkvStorage(store)`, `sqliteStorage(db)`                                                                          | storage adapters (see Storage)                                              |
@@ -354,7 +398,7 @@ npx bivrotha generate flags --live --property <id> --register=@bivrotha/react-na
 
 The two files merge your tracking plan and flags into `Register` of this package. After that
 `track("sigup")` is a compile error, an event with a required field needs its attributes, and
-`variant` and `value` check flag keys, variants and value types. Without the files any event name
+`flag` and `flagValue` check flag keys, variants and value types. Without the files any event name
 and flag key compile, as before.
 
 ## Observing requests

@@ -8,7 +8,7 @@ export interface ClientLike {
   feature?(name: string): boolean;
   track(name: string, attrs?: Attrs): Promise<void>;
   screen(name: string, attrs?: Attrs): Promise<void>;
-  flush(): Promise<void>;
+  flush(): Promise<unknown>;
   resume(): Promise<void>;
   setOnline(online: boolean): void;
   /** Sent on events as `context.network.type`. */

@@ -112,3 +112,116 @@ export function storedStatus(doc: StoredConsent, p: ConsentPurposeName): Purpose
   if ((doc.purposes ?? []).some(covers)) return "granted";
   return "unknown";
 }
+
+/**
+ * The one purpose vocabulary (spec CON-1), short names; a device answers for some of them
+ * (`ConsentPurposeName`, `recommendations`).
+ * @since unreleased
+ */
+export type Purpose =
+  | "personalization"
+  | "analytics"
+  | "advertising"
+  | "recommendations"
+  | "measurement"
+  | "research"
+  | "security"
+  | "clean_room"
+  | "messaging";
+
+const PURPOSE_ALIASES: Record<string, Purpose> = {
+  personalisation: "personalization",
+  personalize: "personalization",
+  necessary: "security",
+  ads: "advertising",
+  marketing: "advertising",
+  recommendation: "recommendations",
+  cleanroom: "clean_room",
+};
+const ALL_PURPOSES: readonly Purpose[] = [
+  "personalization",
+  "analytics",
+  "advertising",
+  "recommendations",
+  "measurement",
+  "research",
+  "security",
+  "clean_room",
+  "messaging",
+];
+
+/** Short name for any accepted spelling (`PURPOSE_ADS`, `ads`, `Clean-Room`); undefined when unknown. */
+export function canonicalPurpose(s: string): Purpose | undefined {
+  const n = s
+    .trim()
+    .toLowerCase()
+    .replace(/^purpose_/, "")
+    .replaceAll("-", "_");
+  const name = PURPOSE_ALIASES[n] ?? n;
+  return ALL_PURPOSES.find((p) => p === name);
+}
+
+/**
+ * A purpose list as the per-purpose answer (DX-44): the four purposes a device answers for are true
+ * when listed and false otherwise (`[]` withdraws everything), and `recommendations` is kept apart
+ * because it has no switch of its own on the edge. `security` is strictly necessary and always on.
+ * A purpose only a server grants (`research`, `clean_room`, `messaging`) or a mistyped name is an
+ * error, not a silent no-op.
+ */
+export function answerFromPurposes(list: readonly string[]): {
+  answer: ConsentAnswer;
+  recommendations: boolean;
+} {
+  const held = new Set<Purpose>();
+  for (const name of list) {
+    const p = canonicalPurpose(String(name));
+    if (!p) throw new RangeError(`setConsent: unknown purpose "${String(name)}"`);
+    if (p === "research" || p === "clean_room" || p === "messaging")
+      throw new RangeError(`setConsent: "${p}" can only be granted from a server`);
+    held.add(p);
+  }
+  return {
+    answer: {
+      analytics: held.has("analytics"),
+      personalization: held.has("personalization"),
+      advertising: held.has("advertising"),
+      measurement: held.has("measurement"),
+    },
+    recommendations: held.has("recommendations"),
+  };
+}
+
+export interface StoredExtras {
+  personalization: boolean;
+  recommendations: boolean;
+}
+
+/** What the install stored under `bvr_pz`: a JSON list of purposes, or the single "1" of older releases (personalization). */
+export function storedExtras(raw: string | null): StoredExtras {
+  if (raw === "1") return { personalization: true, recommendations: false };
+  try {
+    const j = raw === null ? null : (JSON.parse(raw) as unknown);
+    const list = Array.isArray(j) ? j.map((x) => canonicalPurpose(String(x))) : [];
+    return {
+      personalization: list.includes("personalization"),
+      recommendations: list.includes("recommendations"),
+    };
+  } catch {
+    return { personalization: false, recommendations: false }; // corrupt: nothing granted
+  }
+}
+
+/**
+ * The purpose an event name needs, from the remote config `purposes` map (first matching glob
+ * wins), `analytics` when no glob matches. Undefined when the map names an unknown purpose: the
+ * event is never sent.
+ */
+export function eventPurpose(
+  map: Record<string, string> | undefined,
+  name: string,
+  match: (glob: string, name: string) => boolean,
+): Purpose | undefined {
+  for (const [glob, p] of Object.entries(map ?? {}))
+    if (match(glob, name)) return canonicalPurpose(p);
+  return "analytics";
+}

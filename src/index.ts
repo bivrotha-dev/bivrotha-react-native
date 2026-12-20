@@ -8,20 +8,26 @@ import {
 import { APP_HEADER, appId as hostAppId } from "./app-id.js";
 import { APP_TOKEN_HEADER, type AppAttestor, AppTokens, isAppTokenRoute } from "./app-token.js";
 import { toWireBatch } from "./batch.js";
+import type { BivrothaClient } from "./client.gen.js";
 import {
+  answerFromPurposes,
   type ConsentAnswer,
   type ConsentOptions,
   type ConsentPurposeName,
   cleanAnswer,
+  eventPurpose,
   legacyAnswer,
   mergePending,
   type PendingConsent,
+  type Purpose,
   type PurposeStatus,
   selfBody,
   type StoredConsent,
+  storedExtras,
   storedStatus,
   wirePurposes,
 } from "./consent.js";
+import { warnDeprecated } from "./deprecation.js";
 import { createFirstPartyHandoff } from "./first-party.js";
 import type {
   LookalikeResponse,
@@ -57,6 +63,8 @@ const SUBSCRIPTIONS_ROUTE = "/v1/subscriptions";
 // App lifecycle, screens, deep links and push tokens live in ./lifecycle (pass RN modules in).
 export type { ReadMeta, ServerTiming } from "./deadline.js";
 export type ConsentStatus = "granted" | "denied" | "unknown";
+export type { BivrothaClient } from "./client.gen.js";
+export type { Purpose } from "./consent.js";
 export type {
   ConsentAnswer,
   ConsentOptions,
@@ -1357,7 +1365,26 @@ const unknownPurposes = (): Record<"advertising" | "measurement" | "personalizat
   personalization: "unknown",
 });
 
-export class Bivrotha<E extends EventMap = RegisteredEvents> {
+/**
+ * What `on` delivers, by event (`BivrothaClient`).
+ * @since unreleased
+ */
+export interface ClientEvents {
+  /** The answer per purpose, as `consentState()` returns it. */
+  consent: Record<ConsentPurposeName, ConsentStatus> & { recommendations?: ConsentStatus };
+  /** The variant of every flag served to this install now. */
+  flags: Record<string, string>;
+  /** The profile features, read again after a consent change. */
+  profile: Record<string, number>;
+}
+
+/**
+ * The client of a React Native or Expo app. It is a `BivrothaClient`, the same contract the
+ * browser and Node clients have, so the hooks of `@bivrotha/react/client` (`useFlag(key)`,
+ * `useFlagValue`, `useProfile`, `useRecommendations`, `useConsent`) work with it:
+ * `<BivrothaProvider client={bvr}>`.
+ */
+export class Bivrotha<E extends EventMap = RegisteredEvents> implements BivrothaClient<E> {
   #o: Options;
   #log: Logger;
   #queue: Queue;
@@ -1365,6 +1392,16 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   #proxy: string | undefined;
   #status: ConsentStatus = "unknown";
   #personalization = false;
+  /** The `recommendations` purpose, kept on this device only (the edge has no switch for it). */
+  #recs = false;
+  /** Listeners of `on()`, by event. */
+  #subs: { [K in keyof ClientEvents]: Set<(v: unknown) => void> } = {
+    consent: new Set(),
+    flags: new Set(),
+    profile: new Set(),
+  };
+  /** Events the edge has accepted since the client was created (`flush()` reports the difference). */
+  #sent = 0;
   /** The other purposes of the answer (analytics is `#status`, personalization `#personalization`). */
   #purposes = unknownPurposes();
   /** An answer waiting to be written to the edge (retried with the queue). */
@@ -1530,6 +1567,9 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     }
   }
 
+  /**
+   * @deprecated BV-DEP-0018: use `consentState().analytics`.
+   */
   get consent(): ConsentStatus {
     return this.#status;
   }
@@ -1577,6 +1617,9 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     }
   }
 
+  /**
+   * @deprecated BV-DEP-0019: use `consentState().personalization === "granted"`.
+   */
   get personalization(): boolean {
     return this.#personalization;
   }
@@ -1613,29 +1656,76 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    */
   setConsent(answer: ConsentAnswer, options?: ConsentOptions): Promise<void>;
   /**
-   * Superseded by the per-purpose form (the single switch): `"granted"` is `{ analytics: true }`, `"denied"` is every
-   * purpose false, `"unknown"` leaves the edge alone. Pass the answer per purpose.
+   * The purposes the person granted, the same call as the browser's `setConsent(purposes)`
+   * (`BivrothaClient`, DX-44): exactly these are granted and every other one is denied, so `[]` is a
+   * withdrawal. `["analytics", "personalization"]` opens the queue and flags; `recommendations`
+   * lets `recommend()` rank for this person without flags. A purpose only a server grants is an error.
+   */
+  setConsent(purposes: readonly Purpose[], options?: ConsentOptions): Promise<void>;
+  /**
+   * @deprecated BV-DEP-0021: the single switch; `"granted"` is `{ analytics: true }`, `"denied"` is
+   * every purpose false, `"unknown"` leaves the edge alone. Pass the purposes granted instead.
    */
   setConsent(status: ConsentStatus): Promise<void>;
   async setConsent(
-    arg: ConsentStatus | ConsentAnswer,
+    arg: ConsentStatus | ConsentAnswer | readonly Purpose[],
     options: ConsentOptions = {},
   ): Promise<void> {
-    if (typeof arg === "string") return this.#applyConsent(arg, legacyAnswer(arg), options, true);
-    const answer = cleanAnswer(arg);
+    if (typeof arg === "string") {
+      warnDeprecated(
+        "BV-DEP-0021",
+        "setConsent(status)",
+        "0.6.0",
+        "0.8.0",
+        "setConsent(purposes)",
+      );
+      return this.#applyConsent(arg, legacyAnswer(arg), options, true);
+    }
+    if (Array.isArray(arg)) {
+      const { answer, recommendations } = answerFromPurposes(arg as readonly Purpose[]);
+      this.#recs = recommendations && answer.analytics === true;
+      return this.#applyConsent(answer.analytics ? "granted" : "denied", answer, options, true);
+    }
+    const answer = cleanAnswer(arg as ConsentAnswer);
     const analytics = answer.analytics;
     const status = analytics === undefined ? this.#status : analytics ? "granted" : "denied";
     return this.#applyConsent(status, answer, options, true);
   }
 
   /** The answer per purpose as this client holds it: granted, denied or unknown. */
-  consentState(): Record<ConsentPurposeName, ConsentStatus> {
+  consentState(): Record<ConsentPurposeName, ConsentStatus> & { recommendations?: ConsentStatus } {
     return {
       analytics: this.#status,
       personalization: this.#personalization ? "granted" : this.#purposes.personalization,
       advertising: this.#purposes.advertising,
       measurement: this.#purposes.measurement,
+      // only once a purpose list granted it: the four-purpose answer stays as it was
+      ...(this.#recs ? { recommendations: "granted" as const } : {}),
     };
+  }
+
+  /**
+   * Subscribes to live changes (`BivrothaClient`): `"consent"` after every consent change,
+   * `"flags"` after the flag document is read, `"profile"` after a consent change (the features are
+   * read again). Returns the unsubscriber.
+   */
+  on<K extends keyof ClientEvents>(event: K, fn: (value: ClientEvents[K]) => void): () => void {
+    const set = this.#subs[event];
+    const f = fn as (v: unknown) => void;
+    set.add(f);
+    return () => {
+      set.delete(f);
+    };
+  }
+
+  #emit<K extends keyof ClientEvents>(event: K, value: ClientEvents[K]): void {
+    for (const f of [...this.#subs[event]]) {
+      try {
+        f(value);
+      } catch (e) {
+        this.#log.error(`on("${event}") listener threw`, e);
+      }
+    }
   }
 
   /**
@@ -1670,7 +1760,9 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
         this.#fid = this.#anon;
         await this.#o.storage.setItem(FKEY, this.#fid);
       }
-      this.#personalization ||= (await this.#o.storage.getItem(PKEY)) === "1";
+      const stored = storedExtras(await this.#o.storage.getItem(PKEY));
+      this.#personalization ||= stored.personalization;
+      this.#recs ||= stored.recommendations;
       // The last known config first, so the kill switch and redaction hold offline and on a cold
       // start; then the current one (a failure is reported and the cached rules stay).
       try {
@@ -1695,6 +1787,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       this.#mem = [];
       this.#accounts = []; // the list of accounts on this device goes with the stored one
       this.#personalization = false;
+      this.#recs = false;
       if (s === "unknown") this.#purposes = unknownPurposes();
       this.#flags = undefined;
       this.#disarm();
@@ -1713,10 +1806,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
         await this.#post([this.#make("consent.revoke", {})]).catch(() => {});
     }
     if (s === "denied") this.#mem = [];
-    if (s === "granted" && answer?.personalization !== undefined) {
-      if (answer.personalization) await this.#o.storage.setItem(PKEY, "1");
-      else await this.#o.storage.removeItem(PKEY);
-    }
+    if (s === "granted" && answer?.personalization !== undefined) await this.#saveExtras();
     if (answer?.personalization === false) this.#flags = undefined;
     // CS-35: one purpose withdrawn while analytics stays granted. With recordConsent the denial is
     // the PUT /v1/consent/self above; without it the edge is told by a consent.revoke notice naming
@@ -1730,6 +1820,31 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
         await this.#post([this.#make("consent.revoke", { purposes: withdrawn })]).catch(() => {});
     }
     if (this.#pendingConsent) await this.#sendConsent().catch(() => false);
+    this.#announceConsent();
+  }
+
+  /** `bvr_pz`: the purposes beyond analytics this install holds, as a JSON list (a bare "1" of older releases reads as personalization). */
+  async #saveExtras(): Promise<void> {
+    if (!this.#personalization && !this.#recs) {
+      await this.#o.storage.removeItem(PKEY);
+      return;
+    }
+    const list = [
+      "analytics",
+      ...(this.#personalization ? ["personalization"] : []),
+      ...(this.#recs ? ["recommendations"] : []),
+    ];
+    await this.#o.storage.setItem(PKEY, JSON.stringify(list));
+  }
+
+  /** Tells the `on("consent")` listeners, and reads the profile again for the `on("profile")` ones. */
+  #announceConsent(): void {
+    this.#emit("consent", this.consentState());
+    if (this.#subs.profile.size > 0)
+      this.features(["*"]).then(
+        (f) => this.#emit("profile", f),
+        () => {}, // a failed read is already reported to onError
+      );
   }
 
   /**
@@ -1833,8 +1948,17 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    * Grants or withdraws the personalization purpose (flags, features, recommendations).
    * The same as `setConsent({ personalization: on })`; while analytics consent is not
    * granted it only sets the local switch and writes nothing to the edge.
+   *
+   * @deprecated BV-DEP-0020: use `setConsent(purposes)` with `personalization` in the list or out of it.
    */
   async setPersonalization(on: boolean): Promise<void> {
+    warnDeprecated(
+      "BV-DEP-0020",
+      "setPersonalization(on)",
+      "0.6.0",
+      "0.8.0",
+      "setConsent(purposes)",
+    );
     if (this.#status === "granted")
       return this.#applyConsent("granted", { personalization: on }, {}, true);
     this.#personalization = on;
@@ -1845,9 +1969,15 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   /**
    * Records an event. With an event map (`new Bivrotha<MyEvents>(...)`) the name and attributes are
    * checked at compile time. A partial batch is sent `flushIntervalMs` after its first event.
+   * Called as `async track(name, attrs?, opts?)`; the generic form is the `BivrothaClient` one.
    */
-  async track(...args: TrackArgs<E>): Promise<void> {
-    const [name, attrs, opts] = args as unknown as [string, Attrs?, TrackOptions?];
+  async track<K extends keyof E & string>(
+    name: K,
+    ...rest: Partial<E[K]> extends E[K]
+      ? [attrs?: E[K], opts?: TrackOptions]
+      : [attrs: E[K], opts?: TrackOptions]
+  ): Promise<void> {
+    const [attrs, opts] = rest as unknown as [Attrs?, TrackOptions?];
     await this.#track(name, attrs ?? {}, opts);
   }
 
@@ -1891,8 +2021,10 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
 
   /**
    * Remote rules, redaction and beforeSend, in the browser SDK's order: kill switches, event
-   * lists, sampling, redaction, then the hook. Null = the event is not sent. The remote `purposes`
-   * map is kept in `config` and not applied by this release.
+   * lists, sampling, redaction, the purpose the event name needs, then the hook. Null = the event is
+   * not sent. The remote `purposes` map says which purpose a name needs (default `analytics`); the
+   * event is dropped unless the person granted it, and an event that names an unknown purpose is
+   * never sent.
    */
   #admit(e: WireEvent): WireEvent | null {
     const why = rejectReason(
@@ -1904,6 +2036,11 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     );
     if (why) {
       this.#log.debug("dropped", e.eventName, why);
+      return null;
+    }
+    const need = eventPurpose(this.#cfg.purposes, e.eventName, globMatch);
+    if (!need || !this.#granted(need)) {
+      this.#log.debug("dropped", e.eventName, "no_consent");
       return null;
     }
     const ev: WireEvent = { ...e, attributes: redact(e.attributes, this.#cfg.redact) };
@@ -1939,11 +2076,41 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     );
   }
 
-  /** Ties the install to an account. The options may carry the trait operators (EV-74). */
-  async identify(accountId: string, options?: IdentifyOptions): Promise<void> {
+  /**
+   * Ties the install to an account. `traits` are sent as the identify event's attributes, like the
+   * browser's; the options may carry the trait operators (EV-74).
+   */
+  identify(ids: { accountId: string }, traits?: Attrs, options?: IdentifyOptions): Promise<void>;
+  /**
+   * @deprecated BV-DEP-0022: the account id as a string; pass `{ accountId }` and the traits.
+   */
+  identify(accountId: string, options?: IdentifyOptions): Promise<void>;
+  async identify(
+    who: string | { accountId: string },
+    b?: Attrs | IdentifyOptions,
+    c?: IdentifyOptions,
+  ): Promise<void> {
+    let accountId: string;
+    let traits: Attrs = {};
+    let options: IdentifyOptions | undefined;
+    if (typeof who === "string") {
+      warnDeprecated(
+        "BV-DEP-0022",
+        "identify(accountId)",
+        "0.6.0",
+        "0.8.0",
+        "identify({ accountId })",
+      );
+      accountId = who;
+      options = b as IdentifyOptions | undefined;
+    } else {
+      accountId = who.accountId;
+      traits = (b as Attrs | undefined) ?? {};
+      options = c;
+    }
     if (accountId !== this.#accountId) await this.#deviceAccount(accountId);
     this.#accountId = accountId;
-    await this.#track("identify", {}, options);
+    await this.#track("identify", traits, options);
     if (this.#o.storedConsent) await this.syncConsent();
   }
 
@@ -2101,6 +2268,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     // stays (the shared-device cap).
     this.#status = "unknown";
     this.#personalization = false;
+    this.#recs = false;
     this.#purposes = unknownPurposes();
     this.#pendingConsent = undefined;
     this.#consentFailures = 0;
@@ -2188,9 +2356,12 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    * (setOnline(false)). An answer whose body says `retryable` (else a 408, 429 or 5xx) is retried with
    * backoff, at least `retryAfter` seconds later; see `retry`.
    */
-  async flush(): Promise<void> {
+  async flush(): Promise<{ sent: number; pending: number }> {
     await this.#init;
-    return this.#flush();
+    const before = this.#sent;
+    await this.#flush();
+    // `sent`: events the edge accepted during this call; `pending`: events still queued on the device
+    return { sent: this.#sent - before, pending: await this.#serial(() => this.#queue.size()) };
   }
 
   /** flush() without waiting for the constructor's consent (setConsent itself runs it). */
@@ -2239,6 +2410,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
         return;
       }
       if (res.ok) {
+        this.#sent += fresh.length;
         await done();
         continue;
       }
@@ -2258,6 +2430,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
           return;
         }
         if (res.ok) {
+          this.#sent += fresh.length;
           await done();
           continue;
         }
@@ -2296,6 +2469,17 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
 
   #canPersonalize(): boolean {
     return this.#status === "granted" && this.#personalization;
+  }
+
+  /** Whether the person granted `p`; `recommendations` is granted by itself or with personalization. */
+  #granted(p: Purpose): boolean {
+    const state = this.consentState();
+    if (p === "analytics") return state.analytics === "granted";
+    if (p === "recommendations")
+      return this.#status === "granted" && (this.#recs || this.#personalization);
+    if (p === "personalization" || p === "advertising" || p === "measurement")
+      return state[p] === "granted";
+    return false; // research, security, clean_room, messaging: a device cannot grant them
   }
 
   /**
@@ -2430,17 +2614,28 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   }
 
   /** Variant key for `key`; see decision(). Key and variant are checked against `Register["flags"]`. */
+  flag<K extends FlagKey>(
+    key: K,
+    opts?: Omit<FlagOpts, "fallback"> & { fallback?: FlagVariant<K> },
+  ): Promise<FlagVariant<K>>;
+  async flag(key: string, opts: FlagOpts = {}): Promise<string> {
+    return (await this.decision(key, opts)).variant;
+  }
+
+  /**
+   * @deprecated BV-DEP-0016: use `flag(key, opts)`.
+   */
   variant<K extends FlagKey>(
     key: K,
     opts?: Omit<FlagOpts, "fallback"> & { fallback?: FlagVariant<K> },
   ): Promise<FlagVariant<K>>;
   async variant(key: string, opts: FlagOpts = {}): Promise<string> {
-    return (await this.decision(key, opts)).variant;
+    warnDeprecated("BV-DEP-0016", "variant", "0.6.0", "0.8.0", "flag");
+    return this.flag(key, opts);
   }
 
   /**
-   * Typed value (FLG-5): `fallback` without consent, for an unknown flag or another type. With
-   * `Register["flags"]` the key is checked and the value type comes from the flag.
+   * @deprecated BV-DEP-0017: use `flagValue(key, fallback, opts)`.
    */
   value<K extends DeclaredFlagKey>(
     key: K,
@@ -2449,6 +2644,25 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   ): Promise<FlagValue<K>>;
   value<T>(key: UndeclaredFlagKey, fallback: T, opts?: Omit<FlagOpts, "fallback">): Promise<T>;
   async value<T>(key: string, fallback: T, opts: Omit<FlagOpts, "fallback"> = {}): Promise<T> {
+    warnDeprecated("BV-DEP-0017", "value", "0.6.0", "0.8.0", "flagValue");
+    return this.flagValue(key, fallback, opts);
+  }
+
+  /**
+   * Typed value (FLG-5): `fallback` without consent, for an unknown flag or another type. With
+   * `Register["flags"]` the key is checked and the value type comes from the flag.
+   */
+  flagValue<K extends DeclaredFlagKey>(
+    key: K,
+    fallback: FlagValue<K>,
+    opts?: Omit<FlagOpts, "fallback">,
+  ): Promise<FlagValue<K>>;
+  flagValue<T>(key: UndeclaredFlagKey, fallback: T, opts?: Omit<FlagOpts, "fallback">): Promise<T>;
+  async flagValue<T>(
+    key: string,
+    fallback: T,
+    opts: Omit<FlagOpts, "fallback"> = {},
+  ): Promise<T> {
     const miss = "\u0000miss";
     const d = await this.decision(key, { ...opts, fallback: miss });
     const v = d.variant === miss ? undefined : d.value;
@@ -2496,7 +2710,17 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     }
   }
 
-  /** Re-reads the flag document on the next variant() call. */
+  /** The variant of every flag in the held document that can be served to this install; no exposure, no usage count. */
+  #variants(): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const [key, flag] of Object.entries(this.#flagsNow ?? {})) {
+      const r = this.#decideFlag(flag, key, { exposure: false }, false, false);
+      if (r) out[key] = r.d.variant;
+    }
+    return out;
+  }
+
+  /** Re-reads the flag document on the next flag() call. */
   refreshFlags(): void {
     this.#flags = undefined;
   }
@@ -2507,6 +2731,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
         const doc = j as { environment?: string; flags?: Flag[] };
         this.#env = doc.environment;
         this.#flagsNow = Object.fromEntries((doc.flags ?? []).map((f) => [f.key, f]));
+        if (this.#subs.flags.size > 0) this.#emit("flags", this.#variants());
         return this.#flagsNow;
       })
       .catch((e: unknown) => {
@@ -2566,7 +2791,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       return { fallback: "feature_disabled", personalized: false, items: [] };
     }
     const body: Record<string, unknown> = { ...q };
-    if (this.#personalization) body.subject = this.subjectId();
+    if (this.#personalization || this.#recs) body.subject = this.subjectId();
     for (const k of Object.keys(body)) if (body[k] === undefined) delete body[k];
     let j: Omit<Recommendations, "items"> & { items?: (RawItem & Record<string, unknown>)[] };
     const mark = { "x-bivrotha-client": `react-native/${SDK_VERSION}` };
@@ -2708,18 +2933,20 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     return { ...((await res.json()) as Record<string, unknown>), ...readMeta(res) } as T;
   }
 
-  /** Re-ranks candidate item ids for this user (`candidateIds` mode); [] without personalization. */
+  /** Re-ranks candidate item ids for this user (`candidateIds` mode); [] without personalization (or the `recommendations` purpose). */
   async recommend(o: {
-    candidateIds: string[];
+    candidateIds?: string[];
     limit?: number;
     surface?: string;
+    seenIds?: string[];
   }): Promise<RecItem[]> {
-    if (!this.#canPersonalize()) return [];
+    if (!this.#granted("recommendations")) return [];
     return (
       await this.recommendations({
-        candidateIds: o.candidateIds,
         limit: o.limit ?? 6,
-        surface: o.surface,
+        ...(o.candidateIds ? { candidateIds: o.candidateIds } : {}),
+        ...(o.surface ? { surface: o.surface } : {}),
+        ...(o.seenIds ? { seenIds: o.seenIds } : {}),
       })
     ).items;
   }
