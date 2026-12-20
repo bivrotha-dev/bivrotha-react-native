@@ -20,6 +20,8 @@ export class RecommendationFeed<E extends EventMap = RegisteredEvents> {
   recId: string | undefined;
   strategy: string | undefined;
   variant: string | undefined;
+  /** The catalog the answer was read from (RC-28): sent on its events so they count in that catalog. */
+  catalog: string | undefined;
   /** The request's `slot` (the recommend response carries none). */
   slot: string | undefined;
   fallback: string | undefined;
@@ -39,6 +41,7 @@ export class RecommendationFeed<E extends EventMap = RegisteredEvents> {
     this.recId = r.recId;
     this.strategy = r.strategy;
     this.variant = r.variant;
+    this.catalog = r.catalog;
     this.fallback = r.fallback;
     this.personalized = r.personalized;
   }
@@ -50,6 +53,7 @@ export class RecommendationFeed<E extends EventMap = RegisteredEvents> {
       slot: this.slot,
       strategy: this.strategy,
       variant: this.variant,
+      catalog: this.catalog,
     };
   }
 

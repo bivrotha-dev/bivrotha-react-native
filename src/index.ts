@@ -1314,6 +1314,8 @@ export interface Recommendations {
   nextCursor?: string;
   /** The level of the signal behind the first item (RC-60); absent for strategies with no co-signals. */
   signalLevel?: "item" | "product" | "cluster";
+  /** The catalog the answer was read from (RC-28); put it on the item events of its items. */
+  catalog?: string;
   /** Blended answers (RC-58): how many items each component served. */
   mix?: RecommendMixServed[];
   /** `sponsored` sent (RC-69): candidates requested, eligible and placed, and why the others were dropped. */
@@ -1373,6 +1375,8 @@ export interface RecommendationShownProps {
   exploredItemIds?: string[];
   /** The `searchId` of the search that produced the list (RC-72). */
   searchId?: string;
+  /** The catalog the props' item ids belong to (RC-28): from the answer's `catalog`; send it when two catalogs share ids. */
+  catalog?: string;
 }
 
 /**
@@ -1390,6 +1394,8 @@ export interface RecommendationClickedProps {
   sponsored?: boolean;
   /** The `searchId` of the search that produced the list (RC-72). */
   searchId?: string;
+  /** The catalog the props' item ids belong to (RC-28): from the answer's `catalog`; send it when two catalogs share ids. */
+  catalog?: string;
 }
 
 /**
@@ -1485,6 +1491,7 @@ function toRecommendations(
   if (typeof j.available === "number") out.available = j.available;
   if (j.nextCursor) out.nextCursor = j.nextCursor;
   if (j.signalLevel) out.signalLevel = j.signalLevel;
+  if (j.catalog) out.catalog = j.catalog;
   if (j.mix) out.mix = j.mix;
   if (j.exposure) out.exposure = j.exposure;
   return out;
