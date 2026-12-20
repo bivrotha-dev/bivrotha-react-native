@@ -6,6 +6,7 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- Vector search (RC-62): `recommend` takes the strategy `visually_similar` (reason code `visually_similar`), `vector` (`{ space?, values?, text? }`: search by photo or by words), `weights.vectors` and `rules.vectorBlend`; the answer's `fallback` may be `no_vector`.
 - Profile read option `networkRecency` (`7d`, `30d`, `90d`) drops network interests whose newest signal is older (PF-36).
 - Sessions that survive a restart (DX-48): while consent is granted the session `{ id, at }` is stored under `bvr_sid`; a restart inside `sessionTimeoutMs` (or the property's `sessionTimeoutSeconds`) keeps the id, `reset()` and a withdrawal remove it. `bv.sessionId()` reads the current id. `routeTracker(client)(pathname, segments?)` for any file-based router: `client.screen(segments.join("/"), { path })`, once per change. `@bivrotha/react/client` gets `useScreenTracking(pathname, segments?, attrs?)`.
 - Stated platform support (DX-49, DX-Q9): optional `peerDependencies` (`react-native >=0.70.0`, `expo >=47.0.0`, `react >=18.0.0`, `@react-native-async-storage/async-storage >=1.17.0`), `engines.react-native` is `>=0.70.0`, the tested Expo SDK table in the README comes from `compat.json`, and `test/hermes-smoke.mjs` runs the package with no `crypto`, `TextEncoder` or `Intl`. The client no longer needs a global `Intl` to build an event.
