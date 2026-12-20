@@ -963,7 +963,8 @@ export type RecommendReasonCode =
   | "bundle_with"
   | "good_price"
   | "visually_similar"
-  | "session";
+  | "session"
+  | "complements";
 
 /** A catalog field `fields` may select; `price` brings `previousPrice` and `currency` with it. */
 export type RecommendField =
@@ -1047,6 +1048,8 @@ export interface RecommendRules {
   vectorBlend?: number;
   /** RC-67: for_you, new_for_you and re-rank: how much the events of the current visit (`context.events`) add to the stored taste, 0 to 1 (default 0.6; 0 turns the visit off). */
   sessionBlend?: number;
+  /** RC-63, `complements`: the weights (0 to 1; 0 turns a term off) of the score: price 0.2, style 0.2, owner 0.1, coBuy 0.15. */
+  complements?: { weights?: { price?: number; style?: number; owner?: number; coBuy?: number } };
   /** Shown too often without a click: demote or leave out (needs the org's impression memory). */
   fatigue?: { after: number; withinDays: number; weight?: number; exclude?: boolean };
   /** How much the price and condition the person tends to pick lift an item (0 to 1; defaults 0.4 and 0.2; 0 turns a part off). */
