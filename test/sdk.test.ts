@@ -23,6 +23,7 @@ import {
   toRecItem,
   type WireEvent,
 } from "../src/index";
+import { unwire } from "./wire";
 
 type Mem = Storage & { m: Map<string, string>; reads: string[]; writes: string[] };
 /** In-memory storage that records the keys it reads and writes. */
@@ -61,7 +62,7 @@ function edge(status = 200, cfg: RemoteConfig = {}) {
   const got: { url: string; body: { events: WireEvent[] } }[] = [];
   const f: typeof fetch = async (u, init) => {
     if (isConfig(u)) return new Response(JSON.stringify(cfg));
-    got.push({ url: String(u), body: JSON.parse(String(init?.body)) });
+    got.push({ url: String(u), body: unwire(JSON.parse(String(init?.body))) });
     return new Response("{}", { status });
   };
   return { got, f };
@@ -274,7 +275,12 @@ it.each(runnable)("conformance: $name", async ({ steps, expect: want }) => {
     else if (st.do === "restart") {
       c.destroy();
       c = mk();
-    } else if (st.do === "advance") await vi.advanceTimersByTimeAsync(st.ms as number);
+    } else if (st.do === "advance") {
+      // a day or more is a clock jump (the device sat idle): stepping 400 days through the retry timer takes minutes
+      const ms = st.ms as number;
+      if (ms >= 86_400_000) vi.setSystemTime(Date.now() + ms);
+      else await vi.advanceTimersByTimeAsync(ms);
+    }
     else throw new Error(`unknown step ${st.do}`);
   }
   c.destroy();
@@ -377,8 +383,9 @@ it("serves a necessary flag without consent and keeps a first_seen_id variant ac
   const s = mem();
   const c = new Bivrotha({ propertyKey: "pk", storage: s, fetch: f, logger: quiet });
   // no consent at all: a necessary flag still serves a fixed id's variant; nothing is stored or sent
+  // ids differ early: FNV-1a moves the high bits little when only the last byte changes
   const ids = await Promise.all(
-    Array.from({ length: 40 }, (_, i) => c.variant("rel", { bucketId: `id${i}` })),
+    Array.from({ length: 40 }, (_, i) => c.variant("rel", { bucketId: `${i}-visitor` })),
   );
   expect(new Set(ids)).toEqual(new Set(["control", "b"]));
   expect(await c.variant("rel")).toBe("control"); // no id: only fixed rules decide
@@ -1377,7 +1384,9 @@ describe("queue storage", () => {
 
     it("a queue from an older release (bvr_q) is delivered and the old key removed", async () => {
       const { m, storage } = make();
-      const old = Array.from({ length: 45 }, (_, i) => ({ eventName: `old${i}` }));
+      // a queued event always carries occurredAt; without it the age check would drop it
+      const at = new Date().toISOString();
+      const old = Array.from({ length: 45 }, (_, i) => ({ eventName: `old${i}`, occurredAt: at }));
       await storage.setItem("bvr_q", JSON.stringify(old));
       const e = edge();
       const c = client(storage, e.f);
@@ -1593,6 +1602,10 @@ it.each(typedContextCases)("conformance typedContext: $name", async (c) => {
     fetch: e.f,
     remoteConfig: false,
     ...(c.init as object),
+    // the shared case gives the host's session id as a string; the option is a function
+    ...(typeof (c.init as { sessionId?: unknown })?.sessionId === "string"
+      ? { sessionId: () => String((c.init as { sessionId: string }).sessionId) }
+      : {}),
   });
   for (const s of c.steps) {
     if (s.do === "consent") await bv.setConsent(s.state as "granted" | "denied");

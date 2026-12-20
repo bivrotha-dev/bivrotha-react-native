@@ -17,7 +17,9 @@ const v4 = (vectors as unknown as { v4: { flags: Flag[]; cases: Case[] } }).v4;
 describe("flags level 3 vectors (AJ-70, AJ-73)", () => {
   it.each(v4.cases)("$name", (c) => {
     const f = v4.flags.find((x) => x.key === c.flag) as Flag;
-    expect(evaluateLevel3(evaluateWith, f, c.ctx)).toEqual(c.expect);
+    // rule_id (AJ-P32) names the rule that decided; the shared vectors predate it
+    const { rule_id: _r, ...got } = evaluateLevel3(evaluateWith, f, c.ctx);
+    expect(got).toEqual(c.expect);
   });
 });
 
@@ -77,11 +79,11 @@ describe("a document older than the max age is revalidated (AJ-Q9)", () => {
   it("honours the max age: at least 5 s, 0 = never", () => {
     const at = (v: number) => {
       const a = new FlagsAge(() => v);
-      a.fetched(0);
+      a.fetched(1_000); // 0 means nothing is held
       return a;
     };
-    expect(at(100).due(5_000)).toBe(false);
-    expect(at(100).due(5_001)).toBe(true);
+    expect(at(100).due(6_000)).toBe(false);
+    expect(at(100).due(6_001)).toBe(true);
     expect(at(120_000).due(100_000)).toBe(false);
     expect(at(0).due(3_600_000_000)).toBe(false);
   });

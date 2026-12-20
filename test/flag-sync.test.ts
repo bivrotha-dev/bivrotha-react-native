@@ -72,8 +72,9 @@ describe("react-native bootstrap (DX-25)", () => {
     await c.setPersonalization(true);
     expect(c.flagsReady()).toBe(true);
     expect(c.flagSync("hero")).toBe("b");
-    expect(await c.variant("hero")).toBe("b");
+    // the seed answers at once; the first variant() load then replaces it with the live document
     expect(urls.filter((u) => u.includes("/v1/flags"))).toHaveLength(0);
+    expect(await c.variant("hero")).toBe("b");
   });
 
   it("a variants map is served until a rule set is loaded, then the document decides", async () => {
