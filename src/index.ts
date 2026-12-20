@@ -961,7 +961,8 @@ export type RecommendReasonCode =
   | "sponsored"
   | "bundle_with"
   | "good_price"
-  | "visually_similar";
+  | "visually_similar"
+  | "complements";
 
 /** A catalog field `fields` may select; `price` brings `previousPrice` and `currency` with it. */
 export type RecommendField =
@@ -1043,6 +1044,8 @@ export interface RecommendRules {
   explore?: { share: number };
   /** RC-62: for_you and new_for_you: how much the person's recent items lift items that look like them, per vector space (0 to 1, default 0.3). */
   vectorBlend?: number;
+  /** RC-63, `complements`: the weights (0 to 1; 0 turns a term off) of the score: price 0.2, style 0.2, owner 0.1, coBuy 0.15. */
+  complements?: { weights?: { price?: number; style?: number; owner?: number; coBuy?: number } };
   /** Shown too often without a click: demote or leave out (needs the org's impression memory). */
   fatigue?: { after: number; withinDays: number; weight?: number; exclude?: boolean };
   /** How much the price and condition the person tends to pick lift an item (0 to 1; defaults 0.4 and 0.2; 0 turns a part off). */
