@@ -3287,7 +3287,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
     );
   }
 
-  /** Similarity to a seed (segment, audience, list, `best_customers`): `{ status, score, percentile }`. */
+  /** Similarity to a seed (segment, audience, list, `best_customers`): `{ status, score, percentile }`. Seeds with an exclude group (RC-102) also answer `similarity` and `excludeSimilarity`; the score is their difference. */
   async lookalikeScore(
     seed: string,
     o: {
