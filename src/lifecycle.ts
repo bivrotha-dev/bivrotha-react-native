@@ -6,7 +6,8 @@ import type { Attrs } from "./index.js";
 export interface ClientLike {
   /** Remote feature switch (sdk-config `features`); a client without it has every feature on. */
   feature?(name: string): boolean;
-  track(name: string, attrs?: Attrs): Promise<void>;
+  // `opts` (TrackOptions) is open so a typed client, whose track takes the event map, fits
+  track(name: string, attrs?: Attrs, opts?: unknown): Promise<void>;
   screen(name: string, attrs?: Attrs): Promise<void>;
   flush(): Promise<void>;
   resume(): Promise<void>;
