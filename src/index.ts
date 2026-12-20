@@ -39,6 +39,7 @@ import type {
 import { createFirstPartyHandoff } from "./first-party.js";
 import { type GroupClient, groupClient } from "./group.js";
 import type { ClientLike } from "./lifecycle.js";
+import { preferenceKeysParam } from "./preference-keys.js";
 import { type Batch, byteLength, Queue } from "./queue.js";
 import { MAX_QUOTA_REST_MS, MIN_QUOTA_REST_MS, quotaStopOf } from "./quota.js";
 import { recommendQuery } from "./recommend-query.js";
@@ -3545,7 +3546,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
   /**
    * The aspects worth asking this user next, ranked by what the answer would add to the profile
    * (PF-119). Null without personalization consent; `consent: "missing"` answers no questions.
-   * Write the answer with `preferences.set({ aspects: { [key]: value } })`.
+   * Write the answer with `preferences.set({ [key]: value })`: the key is an aspect a person can
+   * state, so the answer is stored as one stated record (PF-71).
    */
   async nextQuestions(
     o: {
@@ -3587,9 +3589,17 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
    * The user's stated preferences. A person can always see, set and clear what they told us, so
    * only analytics consent (a stable id) is needed, not personalization. `set` with null clears
    * one key. Null before consent.
+   *
+   * A key is a name or an aspect key (`domain.field`) the person can state (PF-71): `brand` and
+   * `commerce.favorite_brands` are one entry, stored under the short name, and every entry of a read
+   * carries its `aspect`. `get({ keys })` reads only those entries, by either name.
    */
   readonly preferences = {
-    get: (): Promise<Preferences | null> => this.#prefs("GET"),
+    get: async (o: { keys?: string[] } = {}): Promise<Preferences | null> => {
+      const q =
+        o.keys === undefined ? "" : `&keys=${encodeURIComponent(preferenceKeysParam(o.keys))}`;
+      return this.#prefs("GET", undefined, q);
+    },
     set: (values: Record<string, unknown>): Promise<Preferences | null> =>
       this.#prefs("PUT", { values }),
     /**
