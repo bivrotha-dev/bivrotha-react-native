@@ -1885,7 +1885,7 @@ function retryAfterMs(res: Response, now: number): number {
   if (!v) return 0;
   const s = Number(v);
   const ms = Number.isFinite(s) ? s * 1000 : Date.parse(v) - now;
-  return ms > 0 ? ms : 0;
+  return Number.isNaN(ms) ? 0 : Math.max(ms, 0);
 }
 
 /** The next step an error names (DX-91): a CLI command, the call that fixes it, the docs page. */
