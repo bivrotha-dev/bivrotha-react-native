@@ -967,6 +967,15 @@ export interface Recommendations {
   strategy?: string;
   /** The experiment arm that produced the list, when the slot runs an experiment. */
   variant?: string;
+  /** The experiment flag the slot is bound to. */
+  flagKey?: string;
+  /**
+   * True when the person was really assigned the arm (consent, rollout and audience held). Send
+   * `$exposure {flag: flagKey, variant}` once per answer when it is true, also for an answer with
+   * no items (strategy `none`, a holdout arm) and render nothing for an empty list: the experiment
+   * readout then compares a list with no list.
+   */
+  exposed?: boolean;
   /** Why the list is not personal: no_subject, no_consent, cold_start, unknown_item, engine_unavailable, empty_catalog, or why the answer is not the slot's own ranking, for example `empty_scope` (the owner holds no items). */
   fallback?: "empty_scope" | "below_min" | "deadline" | "unavailable" | (string & {});
   /** With `fallback: "unavailable"`: what failed. `status` 0 is a timeout (`timeout`) or no network (`network_error`). */
@@ -1083,6 +1092,8 @@ function toRecommendations(
   if (j.recId) out.recId = j.recId;
   if (j.strategy) out.strategy = j.strategy;
   if (j.variant) out.variant = j.variant;
+  if (j.flagKey) out.flagKey = j.flagKey;
+  if (typeof j.exposed === "boolean") out.exposed = j.exposed;
   if (j.fallback) out.fallback = j.fallback;
   if (typeof j.personalized === "boolean") out.personalized = j.personalized;
   if (j.wearer) out.wearer = j.wearer;
