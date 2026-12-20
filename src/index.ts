@@ -886,6 +886,10 @@ export interface RecItem {
     /** With `price`: when the price last fell, and how many percent under `previousPrice` it is (one decimal). */
     priceDroppedAt?: string;
     dropPercent?: number;
+    /** With `filters.channels` (and, when `fields` is set, `fields: ["offer"]`): the listing that matched, the first channel of your list the item is on, then the lowest price. Read it for the price and link of that channel: the item's own price and url may be another channel's. */
+    offer?: RecommendOffer;
+    /** With `fields: ["offers"]`: every listing of the item. */
+    offers?: RecommendOffer[];
     productKey?: string;
   };
 }
@@ -1038,7 +1042,9 @@ export type RecommendField =
   | "ownerStatus"
   | "ownerRating"
   | "referencePrice"
-  | "priceVsReference";
+  | "priceVsReference"
+  | "offers"
+  | "offer";
 
 /** The bounds of a rule `range`: at least one; numbers, or times (RFC 3339 text or unix seconds) on createdAt, updatedAt and restockedAt. */
 export interface RecommendRuleRange {
@@ -1146,8 +1152,22 @@ export type RecommendAttributeMatch =
   | RecommendRange
   | RecommendComparison;
 
+/** One listing of an item on a channel (MK-72): its own link, price and availability. Not the buyer's price offer of the offer_* events. */
+export interface RecommendOffer {
+  /** The channel slug the customer chose, for example own-shop. */
+  channel: string;
+  /** The listing's own id on the channel. */
+  externalId?: string;
+  url?: string;
+  price?: number;
+  currency?: string;
+  available: boolean;
+  listedAt?: string;
+}
 /** The filters of a recommend request (docs/recommendations.md, "Every filter, and how it matches"). */
 export interface RecommendFilters {
+  /** Keep items with a listing (offer) on one of these channels, at most 20, and with `inStock` (the default) an available one; an item with no offers never matches. Each item then carries `offer`, the matching listing. */
+  channels?: string[];
   priceMin?: number;
   priceMax?: number;
   /** Keep items priced at least this share of their `referencePrice` (0.8 = at most 20% under). An item with no reference price does not pass. */
