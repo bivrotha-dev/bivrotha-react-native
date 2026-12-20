@@ -769,6 +769,8 @@ export interface RecItem {
   preferences?: string[];
   /** `true` on an item `topUp` added from a fallback strategy; its `reason.code` says which. */
   fallback?: boolean;
+  /** `true` on an item placed by `sponsored` (RC-69): show the Sponsored label. */
+  sponsored?: boolean;
   /** Blended answers: the component (strategy) that supplied this item. */
   strategy?: string;
   /** Provenance of the reason: first_party, profile_interests or catalog. */
@@ -874,7 +876,8 @@ export type RecommendReasonCode =
   | "candidate"
   | "stated_preference"
   | "interest"
-  | "followed_owner";
+  | "followed_owner"
+  | "sponsored";
 
 /** A catalog field `fields` may select; `price` brings `previousPrice` and `currency` with it. */
 export type RecommendField =
@@ -1028,8 +1031,23 @@ export interface RecommendRequest {
   wearer?: string;
   /** Sent as-is: see docs/recommendations.md, "Every filter, and how it matches" (`knownOnly` drops ids the catalog does not hold; `interactedOnly`, `seenWithinDays` and `purchasedWithinDays` choose whose history counts). */
   filters?: RecommendFilters | Record<string, unknown>;
-  /** pin, boost, bury, diversity; a boost or bury entry is `{field, value, weight}` or, naming a stated list, `{preference, field, weight}`. */
+  /**
+   * pin, boost, bury, diversity; a boost or bury entry is `{field, value, weight}` or, naming a stated list, `{preference, field, weight}`.
+   * `fatigue` (RC-68): `{after, withinDays, weight?, exclude?}` demotes, or leaves out, an item shown `after` times
+   * within `withinDays` days and never clicked; it needs the org's impression memory and consent, else `warnings` has `fatigue_inactive`.
+   */
   rules?: Record<string, unknown>;
+  /**
+   * Paid candidates placed at fixed 1-based positions among the organic items (RC-69):
+   * `{candidates: [{id, bid?}], positions, minRelevance?, max?}`. Placed items have `sponsored: true` and
+   * reason code `sponsored`: show the label. A slot may store positions, minRelevance and max.
+   */
+  sponsored?: {
+    candidates?: Array<{ id: string; bid?: number }>;
+    positions?: number[];
+    minRelevance?: number;
+    max?: number;
+  };
   /**
    * Re-rank mode (needs `candidateIds` or `candidates`): blend your order with the personal ranking,
    * `(1 - w) * caller + w * personal`. 0 keeps your order (by `candidates[].score`, else by position),
@@ -1169,6 +1187,18 @@ export interface Recommendations {
   nextCursor?: string;
   /** Blended answers (RC-58): how many items each component served. */
   mix?: RecommendMixServed[];
+  /** `sponsored` sent (RC-69): candidates requested, eligible and placed, and why the others were dropped. */
+  sponsored?: {
+    requested: number;
+    eligible: number;
+    placed: number;
+    dropped: Array<{
+      id: string;
+      reason: "unknown_item" | "filtered" | "hidden" | "below_relevance" | "no_position";
+    }>;
+  };
+  /** `fatigue_inactive`: `rules.fatigue` did nothing (no impression memory, no consent). */
+  warnings?: Array<"fatigue_inactive" | (string & {})>;
   /** False when the list was built without the person's profile (no consent, or no signal). */
   personalized?: boolean;
   /** The request's scope, echoed. */
@@ -1204,6 +1234,8 @@ export interface RecommendationShownProps {
   variant?: string;
   itemIds?: string[];
   viewedItemIds?: string[];
+  /** The sponsored items of the list (RC-69), kept out of `itemIds` so the report counts them as their own line. */
+  sponsoredItemIds?: string[];
   /** The `searchId` of the search that produced the list (RC-72). */
   searchId?: string;
 }
@@ -1219,8 +1251,26 @@ export interface RecommendationClickedProps {
   strategy?: string;
   variant?: string;
   position?: number;
+  /** `true` when the item was a sponsored placement (RC-69). */
+  sponsored?: boolean;
   /** The `searchId` of the search that produced the list (RC-72). */
   searchId?: string;
+}
+
+/**
+ * Attributes of `recommendation_dismissed` (RC-68): the person said "not interested". Scope `item`
+ * (default) adds the item to their `not_interested` list, `brand` its brand to `hidden_brands`.
+ * It needs no consent: it is the person's own choice.
+ *
+ * @since unreleased
+ */
+export interface RecommendationDismissedProps {
+  recId: string;
+  itemId: string;
+  slot?: string;
+  strategy?: string;
+  variant?: string;
+  scope?: "item" | "brand";
 }
 
 /** A candidate the edge left out of a recommendation. */
@@ -1238,6 +1288,7 @@ export interface RemovedItem {
     | "avoided"
     | "over_budget"
     | "preference"
+    | "fatigued"
     | "filtered"
     | (string & {});
 }
@@ -3261,6 +3312,15 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
     );
     if (!res.ok) return failed(res, what);
     return { ...((await res.json()) as Record<string, unknown>), ...readMeta(res) } as T;
+  }
+
+  /**
+   * "Not interested" (RC-68): records `recommendation_dismissed`. The item (scope `item`, default) or
+   * its brand (scope `brand`) goes to the person's `not_interested` / `hidden_brands` list and is not
+   * recommended again; it needs no consent. Remove the card from your own UI.
+   */
+  async dismissRecommendation(p: RecommendationDismissedProps): Promise<void> {
+    await this.#track("recommendation_dismissed", { ...p });
   }
 
   /** Re-ranks candidate item ids for this user (`candidateIds` mode); [] without personalization (or the `recommendations` purpose). */
