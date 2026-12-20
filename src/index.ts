@@ -845,8 +845,8 @@ export interface RecItem {
   sponsored?: boolean;
   /** Blended answers: the component (strategy) that supplied this item. */
   strategy?: string;
-  /** Provenance of the reason: first_party, profile_interests or catalog. */
-  source?: "first_party" | "profile_interests" | "catalog";
+  /** Provenance of the reason: first_party, profile_interests, request_context or catalog. */
+  source?: "first_party" | "profile_interests" | "catalog" | "request_context";
   asOf?: string;
   /** Catalog fields as returned (title, url, image, price, currency, ...), when any. */
   fields?: Record<string, unknown> & {
@@ -962,7 +962,8 @@ export type RecommendReasonCode =
   | "sponsored"
   | "bundle_with"
   | "good_price"
-  | "visually_similar";
+  | "visually_similar"
+  | "session";
 
 /** A catalog field `fields` may select; `price` brings `previousPrice` and `currency` with it. */
 export type RecommendField =
@@ -1044,6 +1045,8 @@ export interface RecommendRules {
   explore?: { share: number };
   /** RC-62: for_you and new_for_you: how much the person's recent items lift items that look like them, per vector space (0 to 1, default 0.3). */
   vectorBlend?: number;
+  /** RC-67: for_you, new_for_you and re-rank: how much the events of the current visit (`context.events`) add to the stored taste, 0 to 1 (default 0.6; 0 turns the visit off). */
+  sessionBlend?: number;
   /** Shown too often without a click: demote or leave out (needs the org's impression memory). */
   fatigue?: { after: number; withinDays: number; weight?: number; exclude?: boolean };
   /** How much the price and condition the person tends to pick lift an item (0 to 1; defaults 0.4 and 0.2; 0 turns a part off). */
@@ -1176,9 +1179,12 @@ export interface RecommendRequest {
    * popular_in_segment, back_in_stock, price_dropped, popular, newest, recently_updated, lookalike, from_followed, ending_soon (items whose availableUntil is within 72 hours, soonest first), more_from_owner, bundle_with, visually_similar (items whose vector is closest to the anchor's or to `vector`; kebab case accepted). */
   strategy?: string;
   /**
-   * Lookalike strategy only: the first request and session (referrer, utm {source, medium,
-   * campaign}, userAgent, landingUrl, localHour 0-23, events). Required for a visitor with no
-   * subject; ignored by every other strategy. An invalid value answers 400 by field path.
+   * The first request and session (referrer, utm {source, medium, campaign}, userAgent,
+   * landingUrl, landingCategory, landingItemId, landingOwner, localHour 0-23, events). The lookalike
+   * strategy requires it for a visitor with no subject; for_you, new_for_you and a re-rank read
+   * `events` as the current visit (RC-67); every other strategy ignores it. When you send none and
+   * the person allows personalization, the last 20 item events of this app session (kept in
+   * memory) are sent as `context.events`. An invalid value answers 400 by field path.
    */
   context?: Record<string, unknown>;
   /** Lookalike strategy only: the banner state, `{ purposes: ["personalization_site"] }`. Never grants network use or the request purpose. */
@@ -1902,6 +1908,19 @@ export interface ClientEvents {
  * `useFlagValue`, `useProfile`, `useRecommendations`, `useConsent`) work with it:
  * `<BivrothaProvider client={bvr}>`.
  */
+/** The track() event names that stand for an event of the current visit (RC-67). */
+const VISIT_TYPES: Record<string, string> = {
+  item_viewed: "viewed",
+  product_viewed: "viewed",
+  view_item: "viewed",
+  item_added: "added_to_cart",
+  add_to_cart: "added_to_cart",
+  item_saved: "saved",
+  offer_made: "offer_made",
+  search: "searched",
+  searched: "searched",
+};
+
 export class Bivrotha<E extends EventMap = RegisteredEvents> implements BivrothaClient<E> {
   #o: Options;
   #log: Logger;
@@ -1912,6 +1931,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
   #personalization = false;
   /** The `recommendations` purpose, kept on this device only (the edge has no switch for it). */
   #recs = false;
+  /** The item events of this visit (RC-67): the last 20 track() saw, in memory only, sent by recommend() as `context.events`. */
+  #visit: { type: string; itemId?: string; query?: string }[] = [];
   /** Listeners of `on()`, by event. */
   #subs: { [K in keyof ClientEvents]: Set<(v: unknown) => void> } = {
     consent: new Set(),
@@ -2569,6 +2590,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
     await this.#init;
     if (this.#status === "denied" || this.#destroyed || this.#halted) return;
     if (this.#cfg.enabled === false) return; // remote kill switch: not even held
+    this.#noteVisit(name, attrs);
     const made = this.#make(name, attrs, to);
     if (!this.#fits(made)) return;
     const max = this.#o.maxQueue ?? 500;
@@ -2582,6 +2604,28 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
     const n = await this.#serial(() => this.#queue.push([e], max));
     if (n >= this.#batchSize()) await this.flush();
     else this.#arm();
+  }
+
+  /** Keeps the event in the visit when it is an item event and the person allows personalization (RC-67). */
+  #noteVisit(name: string, attrs: Attrs): void {
+    if (!(this.#personalization || this.#recs)) {
+      this.#visit = [];
+      return;
+    }
+    const type = VISIT_TYPES[name];
+    if (!type) return;
+    const pick = (...keys: string[]) => {
+      for (const k of keys) {
+        const v = (attrs as Record<string, unknown>)[k];
+        if (typeof v === "string" && v !== "") return v.slice(0, 256);
+      }
+      return undefined;
+    };
+    const value =
+      type === "searched" ? pick("query", "q", "search_term") : pick("item_id", "itemId", "product_id", "productId");
+    if (value === undefined) return;
+    const e = type === "searched" ? { type, query: value } : { type, itemId: value };
+    this.#visit = [...this.#visit, e].slice(-20);
   }
 
   /** False (and reported as `too_large`) when the serialized event is over `maxEventBytes`. */
@@ -3422,6 +3466,12 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
     const body: Record<string, unknown> = { ...rest };
     // a cursor continues its list: the person is the one it was issued for
     if ((this.#personalization || this.#recs) && !rest.cursor) body.subject = this.subjectId();
+    // RC-67: the events of this visit rank for_you, new_for_you and a re-rank with no wait for the
+    // profile; a context of the caller's own replaces them
+    if (this.#personalization || this.#recs) {
+      if (body.context === undefined && this.#visit.length > 0)
+        body.context = { events: this.#visit.map((e) => ({ ...e })) };
+    } else this.#visit = [];
     for (const k of Object.keys(body)) if (body[k] === undefined) delete body[k];
     // the edge answers 50 ms before the app gives up, so a slow engine still gives the non-personal list
     const edgeMs = wait - 50 >= 20 ? Math.min(wait - 50, 5000) : undefined;
