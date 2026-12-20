@@ -1508,7 +1508,7 @@ describe("typed context and session (EV-21, EV-22)", () => {
     await sentOf(c);
     const [view, tap] = e.got.flatMap((x) => x.body.events);
     expect(view?.context).toMatchObject({
-      surface: "ios",
+      surface: "app",
       app: {
         name: "buyer",
         version: "3.2.0",

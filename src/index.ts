@@ -22,6 +22,7 @@ import {
   storedStatus,
   wirePurposes,
 } from "./consent.js";
+import { createFirstPartyHandoff } from "./first-party.js";
 import type {
   LookalikeResponse,
   LookalikeScoreResponse,
@@ -280,6 +281,8 @@ export interface TrackOptions extends SendOptions {
    * whatever their eventId. 1 to 256 characters.
    */
   dedupeKey?: string;
+  /** Where this event happened (`context.surface`), in place of the host's (`app` on a phone). */
+  surface?: string;
 }
 /** Arguments of `track` checked against the event map; attributes are optional when all fields are. */
 export type TrackArgs<E extends EventMap> = {
@@ -327,7 +330,7 @@ export interface SdkError {
 
 /** What the host app's native modules know about the app and the device. */
 export interface HostInfo {
-  /** `Platform.OS`: "ios" or "android" (another value sends surface "other"). */
+  /** `Platform.OS`: "ios" or "android" (the app sends surface "app" whatever the OS; `os` says which). */
   os: string;
   /** `Platform.Version`, as text. */
   osVersion?: string;
@@ -550,7 +553,7 @@ export interface WireEvent {
   context: {
     locale?: string;
     timezone?: string;
-    surface?: "ios" | "android" | "other";
+    surface?: string;
     sessionId?: string;
     app?: {
       name?: string;
@@ -690,11 +693,54 @@ export interface RecItem {
   reason?: { code?: RecommendReasonCode; text?: string; itemId?: string; matched?: string[] };
   /** The stated preference keys that lifted this item (a preference rule matched). */
   preferences?: string[];
+  /** `true` on an item `topUp` added from a fallback strategy; its `reason.code` says which. */
+  fallback?: boolean;
   /** Provenance of the reason: first_party, profile_interests or catalog. */
   source?: "first_party" | "profile_interests" | "catalog";
   asOf?: string;
   /** Catalog fields as returned (title, url, image, price, currency, ...), when any. */
   fields?: Record<string, unknown>;
+}
+
+/** A strategy `fallbacks` may name: none reads the person's own data. */
+export type RecommendFallback =
+  | "trending"
+  | "popular"
+  | "newest"
+  | "popular_in_segment"
+  | "back_in_stock"
+  | "price_dropped";
+
+/**
+ * The body of `recommendBatch` (RC-48): the person is stated once (this SDK adds the subject),
+ * `requests` holds one to ten rails. A rail is a recommend body without `purpose`, `seenIds`,
+ * `context` and `consent`, which the batch states once.
+ */
+export interface RecommendBatchRequest {
+  purpose?: string;
+  /** Item ids left out of every rail. */
+  seenIds?: string[];
+  context?: RecommendRequest["context"];
+  consent?: RecommendRequest["consent"];
+  /** `true`: the rails run in order and an item appears only in the first rail that picks it. */
+  dedupe?: boolean;
+  requests: Array<Omit<RecommendRequest, "purpose" | "seenIds" | "context" | "consent">>;
+}
+
+/** A rail that failed on its own (for example `unknown_slot`); the other rails answered. */
+export interface RecommendBatchError {
+  error: string;
+  message: string;
+  fields: Array<{ path: string; rule: string }>;
+  docs?: string;
+  retryable?: boolean;
+}
+
+/** The answer of `recommendBatch`: one entry per rail, in order. */
+export interface RecommendBatchResponse {
+  /** `true` when any rail read the person's own data. */
+  personalized: boolean;
+  results: Array<Recommendations | RecommendBatchError>;
 }
 
 /** A rule for one stated preference key (MK-42): off ignores it, lift multiplies a matching item's score by 1 + weight, filter drops an item that carries the field and does not match. */
@@ -746,6 +792,7 @@ export type RecommendReasonCode =
   | "back_in_stock"
   | "price_dropped"
   | "newest"
+  | "recently_updated"
   | "lookalike"
   | "pinned"
   | "candidate"
@@ -767,7 +814,8 @@ export type RecommendField =
   | "stock"
   | "owner"
   | "locale"
-  | "updatedAt";
+  | "updatedAt"
+  | "listedAt";
 
 /** Answered with every item whatever `fields` selects. */
 export type RecommendAlwaysField =
@@ -785,7 +833,7 @@ export interface RecommendRequest {
   slot?: string;
   catalog?: string;
   /** for_you, similar, bought_together, viewed_together, trending, new_for_you, recently_viewed,
-   * popular_in_segment, back_in_stock, price_dropped, popular, newest, lookalike (kebab case accepted). */
+   * popular_in_segment, back_in_stock, price_dropped, popular, newest, recently_updated, lookalike (kebab case accepted). */
   strategy?: string;
   /**
    * Lookalike strategy only: the first request and session (referrer, utm {source, medium,
@@ -797,6 +845,8 @@ export interface RecommendRequest {
   consent?: { purposes: string[] };
   itemId?: string;
   segmentId?: string;
+  /** Where the answer is shown (MK-86): the word of `context.surface`, for example `app`. */
+  surface?: string;
   candidateIds?: string[];
   /** Re-rank with attributes: brand, size, category, price (number or {amount, currency}) and any other attribute. */
   candidates?: Array<{
@@ -840,6 +890,11 @@ export interface RecommendRequest {
   /** Skip this many ranked items before `limit` (0 to 900); with `query`, `candidateIds` or `candidates`. */
   offset?: number;
   /**
+   * Whose interests from the profile the ranking reads (MK-6): `"buy"` (default, the person's
+   * taste), `"sell"` or `"source"`. What a seller lists never raises a buyer's brand affinity.
+   */
+  interestContext?: "buy" | "sell" | "source";
+  /**
    * Item-vector blend (MK-40; needs a declared vector space on the catalog). `vector` (0..1) is the
    * weight of vector similarity: `similar` scores `w * similarity + (1 - w) * catalog score`
    * (default 0.7), `for_you` adds `w * similarity` to the taste score (default 0.3). 0 ignores the
@@ -854,6 +909,17 @@ export interface RecommendRequest {
   session?: RecommendSession;
   /** 1 to 100; up to 1000 in re-rank mode (`candidateIds` or `candidates`). */
   limit?: number;
+  /**
+   * The non-personal strategies tried, in order, when the requested one finds nothing (RC-51):
+   * `trending`, `popular`, `newest`, `popular_in_segment` (needs `segmentId`), `back_in_stock`,
+   * `price_dropped`; at most 5. Absent: the slot's `fallbacks`, else trending, popular, newest.
+   * `[]`: none; the answer is then empty and `fallback` says why.
+   */
+  fallbacks?: RecommendFallback[];
+  /** Fewer items than this (0 to `limit`) answers an empty list with `fallback: "below_min"` and `available`. */
+  minItems?: number;
+  /** `true` fills a list shorter than `limit` from `fallbacks`; each added item has `fallback: true`. The answer's `toppedUp` counts them. */
+  topUp?: boolean;
   purpose?: string;
   /**
    * Catalog fields to return per item (at most 32; an unknown name answers 400 naming `fields[n]`).
@@ -875,9 +941,13 @@ export interface Recommendations {
   /** The experiment arm that produced the list, when the slot runs an experiment. */
   variant?: string;
   /** Why the list is not personal: no_subject, no_consent, cold_start, unknown_item, engine_unavailable, empty_catalog, or why the answer is not the slot's own ranking, for example `empty_scope` (the owner holds no items). */
-  fallback?: "empty_scope" | (string & {});
+  fallback?: "empty_scope" | "below_min" | (string & {});
   /** The edge's own timing of this call, to subtract from your measured round trip. */
   serverTiming?: ServerTiming;
+  /** `topUp`: how many items were added from the fallbacks (each has `fallback: true`). */
+  toppedUp?: number;
+  /** `fallback: "below_min"`: how many items were found (the list is empty). */
+  available?: number;
   /** False when the list was built without the person's profile (no consent, or no signal). */
   personalized?: boolean;
   /** The request's scope, echoed. */
@@ -962,7 +1032,7 @@ type RawItem = {
 };
 
 export function toRecItem(raw: RawItem & Record<string, unknown>): RecItem | null {
-  const { id, itemId, score, relevance, scores, reason, preferences, ...rest } = raw;
+  const { id, itemId, score, relevance, scores, reason, preferences, fallback, ...rest } = raw;
   const key = id ?? itemId;
   if (typeof key !== "string") return null;
   const out: RecItem = { id: key, score: score ?? 0 }; // protojson omits zero doubles
@@ -970,7 +1040,32 @@ export function toRecItem(raw: RawItem & Record<string, unknown>): RecItem | nul
   if (scores) out.scores = scores;
   if (reason) out.reason = reason;
   if (preferences) out.preferences = preferences;
+  if (fallback === true) out.fallback = true;
   if (Object.keys(rest).length) out.fields = rest;
+  return out;
+}
+
+/** The recommend answer of one rail as `recommendations()` returns it. */
+function toRecommendations(
+  j: Omit<Recommendations, "items"> & { items?: (RawItem & Record<string, unknown>)[] },
+): Recommendations {
+  const items = (j.items ?? []).map(toRecItem).filter((i): i is RecItem => i !== null);
+  const out: Recommendations = { items };
+  if (j.recId) out.recId = j.recId;
+  if (j.strategy) out.strategy = j.strategy;
+  if (j.variant) out.variant = j.variant;
+  if (j.fallback) out.fallback = j.fallback;
+  if (typeof j.personalized === "boolean") out.personalized = j.personalized;
+  if (j.wearer) out.wearer = j.wearer;
+  if (typeof j.wearerConfidence === "number") out.wearerConfidence = j.wearerConfidence;
+  if (j.removed) out.removed = j.removed;
+  if (j.scope) out.scope = j.scope;
+  if (j.sessionApplied !== undefined) out.sessionApplied = j.sessionApplied;
+  if (j.persisted) out.persisted = j.persisted;
+  if (j.searchId) out.searchId = j.searchId;
+  if (typeof j.total === "number") out.total = j.total;
+  if (typeof j.toppedUp === "number") out.toppedUp = j.toppedUp;
+  if (typeof j.available === "number") out.available = j.available;
   return out;
 }
 
@@ -1489,6 +1584,22 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   /** The pseudonymous id events are scoped to (stable once consent is granted). */
   get anonymousId(): string {
     return this.#anon;
+  }
+
+  /**
+   * First-party handoff (MK-80) for this client: `handoffUrl(url, audienceProperty)` adds a token
+   * to a link to another property of your organisation, `redeemFromUrl(url)` redeems the `bv_h`
+   * of a link that opened the app (pass it to `attachLifecycle` as `handoff` to do so for every
+   * link). Nothing is sent unless consent is granted.
+   */
+  firstPartyHandoff(): ReturnType<typeof createFirstPartyHandoff> {
+    return createFirstPartyHandoff({
+      base: this.#base(),
+      propertyKey: this.#o.propertyKey,
+      subject: () => (this.#status === "granted" ? this.#anon : undefined),
+      headers: () => ({}),
+      fetch: (u, init) => this.#fetch(String(u), init),
+    });
   }
 
   /**
@@ -2484,23 +2595,54 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       this.#report("recommend", e);
       throw e;
     }
-    const items = (j.items ?? []).map(toRecItem).filter((i): i is RecItem => i !== null);
-    const out: Recommendations = { items };
-    if (j.recId) out.recId = j.recId;
-    if (j.strategy) out.strategy = j.strategy;
-    if (j.variant) out.variant = j.variant;
-    if (j.fallback) out.fallback = j.fallback;
-    if (typeof j.personalized === "boolean") out.personalized = j.personalized;
-    if (j.wearer) out.wearer = j.wearer;
-    if (typeof j.wearerConfidence === "number") out.wearerConfidence = j.wearerConfidence;
-    if (j.removed) out.removed = j.removed;
-    if (j.scope) out.scope = j.scope;
-    if (j.sessionApplied !== undefined) out.sessionApplied = j.sessionApplied;
-    if (j.persisted) out.persisted = j.persisted;
-    if (j.searchId) out.searchId = j.searchId;
-    if (typeof j.total === "number") out.total = j.total;
+    const out = toRecommendations(j);
     if (serverTiming) out.serverTiming = serverTiming;
     return out;
+  }
+
+  /**
+   * Several rails in one call (RC-48, POST /v1/recommend/batch): one to ten `requests`, one lookup.
+   * `results` has one entry per rail, in order: the rail's answer, or `{ error, message, fields }`
+   * when that rail alone was refused, so one bad rail does not fail the screen. Without consent
+   * nothing is sent and every rail is empty; with consent but no personalization the subject is
+   * left out and the rails answer non-personally.
+   */
+  async recommendBatch(q: RecommendBatchRequest): Promise<RecommendBatchResponse> {
+    await this.#init;
+    const none = (fallback: string): RecommendBatchResponse => ({
+      personalized: false,
+      results: q.requests.map(() => ({ fallback, personalized: false, items: [] })),
+    });
+    if (this.#status !== "granted") return none("no_consent");
+    if (!this.feature("recommendations")) return none("feature_disabled");
+    const body: Record<string, unknown> = { ...q };
+    if (this.#personalization) body.subject = this.subjectId();
+    for (const k of Object.keys(body)) if (body[k] === undefined) delete body[k];
+    let j: { personalized?: boolean; results?: Record<string, unknown>[] };
+    try {
+      const res = await this.#fetch(
+        `${this.#base()}${ROUTES.recommendBatch}?k=${encodeURIComponent(this.#o.propertyKey)}`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-bivrotha-client": `react-native/${SDK_VERSION}`,
+          },
+          body: JSON.stringify(body),
+        },
+      );
+      if (!res.ok) return await failed(res, "recommend");
+      j = (await res.json()) as typeof j;
+    } catch (e) {
+      this.#report("recommend", e);
+      throw e;
+    }
+    return {
+      personalized: j.personalized === true,
+      results: (j.results ?? []).map((r) =>
+        "error" in r ? (r as unknown as RecommendBatchError) : toRecommendations(r as never),
+      ),
+    };
   }
 
   /**
@@ -2515,6 +2657,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     o: {
       subject?: { anonymousId?: string; accountId?: string } | null;
       consent?: { purposes: string[] } | null;
+      /** `site` (default), `network` or `auto` (site first, network when the site has too little support). */
       scope?: "site" | "network" | "auto";
       outcomes?: string[];
       explain?: boolean;
@@ -2566,10 +2709,19 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   }
 
   /** Re-ranks candidate item ids for this user (`candidateIds` mode); [] without personalization. */
-  async recommend(o: { candidateIds: string[]; limit?: number }): Promise<RecItem[]> {
+  async recommend(o: {
+    candidateIds: string[];
+    limit?: number;
+    surface?: string;
+  }): Promise<RecItem[]> {
     if (!this.#canPersonalize()) return [];
-    return (await this.recommendations({ candidateIds: o.candidateIds, limit: o.limit ?? 6 }))
-      .items;
+    return (
+      await this.recommendations({
+        candidateIds: o.candidateIds,
+        limit: o.limit ?? 6,
+        surface: o.surface,
+      })
+    ).items;
   }
 
   /**
@@ -2592,13 +2744,18 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       waitMs?: number;
       /** Read each trait as one property holds it: "self", or a property id (EV-76). */
       property?: string;
+      /** Which interests to list: "buy" (default), "sell", "source" or "all". */
+      interestContext?: "buy" | "sell" | "source" | "all";
     } = {},
   ): Promise<(Profile & ReadMeta) | null> {
     checkTimeoutMs(o.timeoutMs);
     if (!this.#canPersonalize()) return null;
     if (o.scope !== undefined && o.scope !== "merged" && o.scope !== "property")
       throw new RangeError('profile: scope is "merged" or "property"');
+    if (o.interestContext !== undefined && !["buy", "sell", "source", "all"].includes(o.interestContext))
+      throw new RangeError('profile: interestContext is "buy", "sell", "source" or "all"');
     const q = [`k=${encodeURIComponent(this.#o.propertyKey)}`, "purpose=personalization"];
+    if (o.interestContext) q.push(`interestContext=${o.interestContext}`);
     if (o.include?.length) q.push(`include=${encodeURIComponent(o.include.join(","))}`);
     if (o.keys?.length) q.push(`keys=${encodeURIComponent(o.keys.join(","))}`);
     if (o.explain) q.push("explain=1");
@@ -3119,6 +3276,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     const tz = Intl.DateTimeFormat?.().resolvedOptions?.().timeZone;
     if (tz) context.timezone = tz;
     Object.assign(context, hostContext(this.#o.host));
+    if (to?.surface) context.surface = to.surface;
     if (this.#networkType) context.network = { type: this.#networkType };
     // the revoke notice carries no profile data: no session, no group
     const extra: Attrs = {};
@@ -3173,7 +3331,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
 function hostContext(h: HostInfo | undefined): Partial<WireEvent["context"]> {
   if (!h) return {};
   const out: Partial<WireEvent["context"]> = {
-    surface: h.os === "ios" || h.os === "android" ? h.os : "other",
+    surface: "app",
   };
   const app = {
     ...(h.appName ? { name: h.appName } : {}),
@@ -3210,10 +3368,12 @@ function networkTypeOf(t: string | null | undefined): NetworkType | undefined {
   }
 }
 
+export type { FirstPartyRedeemed } from "./first-party.js";
+export { createFirstPartyHandoff, FIRST_PARTY_PARAM } from "./first-party.js";
 export type { AppAttestation, AppAttestor } from "./app-token.js";
 export type { UseRecommendations } from "./hooks.js";
 export { RecommendationFeed, useRecommendations } from "./hooks.js";
-export type { AppStateLike, ClientLike, LinkingLike, NetInfoLike } from "./lifecycle.js";
+export type { AppStateLike, ClientLike, LinkingLike, LinkRedeemer, NetInfoLike } from "./lifecycle.js";
 export {
   attachLifecycle,
   attributionFromUrl,

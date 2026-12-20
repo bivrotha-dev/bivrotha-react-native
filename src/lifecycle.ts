@@ -17,6 +17,11 @@ export interface ClientLike {
   setCampaign?(attrs: Attrs): void;
 }
 
+/** First-party handoff (MK-80) as `createFirstPartyHandoff` returns it: redeems a link's `bv_h`. */
+export interface LinkRedeemer {
+  redeemFromUrl(url: string | null | undefined): Promise<unknown>;
+}
+
 export interface AppStateLike {
   currentState?: string | null;
   addEventListener(type: "change", fn: (state: string) => void): { remove(): void };
@@ -193,13 +198,21 @@ const when = (client: ClientLike, name: string, run: () => Promise<void>): Promi
  *   re-reads the remote config and flushes (client.resume()),
  * - `app_backgrounded` and a flush when the app leaves the foreground,
  * - `deep_link_opened` with campaign attribution for the launch URL and every later link,
+ * - with `handoff` (createFirstPartyHandoff): a link's `bv_h` token joins this app's anonymous id to
+ *   the sender's property (the person has to have agreed to personalization here),
  * - with `NetInfo`: nothing is sent and no retry is used up while the device is offline, and the
  *   queue is flushed the moment it is back online (client.setOnline()).
  * Returns a function that removes every listener.
  */
 export function attachLifecycle(
   client: ClientLike,
-  rn: { AppState: AppStateLike; Linking?: LinkingLike; NetInfo?: NetInfoLike },
+  rn: {
+    AppState: AppStateLike;
+    Linking?: LinkingLike;
+    NetInfo?: NetInfoLike;
+    /** Redeems the `bv_h` token of every link that opens the app (initial and later). */
+    handoff?: LinkRedeemer;
+  },
 ): () => void {
   let last = rn.AppState.currentState ?? "active";
   // `lifecycle` off stops the events, not the config refresh and flush a return to the foreground
@@ -221,6 +234,8 @@ export function attachLifecycle(
   ];
   if (rn.Linking) {
     const opened = (url: string | null) => {
+      // a failed redeem never breaks the link: the person still lands where the link points
+      if (url && rn.handoff) void rn.handoff.redeemFromUrl(url).catch(() => {});
       if (!url || !on(client, "deepLinks")) return;
       const attrs = attributionFromUrl(url);
       client.setCampaign?.(attrs); // before the event, so it carries the campaign it reports
