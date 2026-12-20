@@ -764,6 +764,8 @@ export interface RecItem {
     text?: string;
     itemId?: string;
     matched?: string[];
+    /** `followed_owner`: what the person follows that this item came from. */
+    target?: { type: "seller" | "store" | "owner" | "brand" | "category"; id: string };
     /** `followed_owner`: the owner of this item that the subject follows. */
     owner?: string;
     /** `back_in_stock` and `price_dropped`: how the person touched the item (the strongest wins). */
@@ -888,7 +890,8 @@ export type RecommendReasonCode =
   | "ending_soon"
   | "more_from_owner"
   | "exploration"
-  | "sponsored";
+  | "sponsored"
+  | "bundle_with";
 
 /** A catalog field `fields` may select; `price` brings `previousPrice` and `currency` with it. */
 export type RecommendField =
@@ -985,6 +988,8 @@ export interface RecommendFilters {
   /** `true`: only items with an image; `false`: only items without. */
   hasImage?: boolean;
   inStock?: boolean;
+  /** `bundle_with`: how many items the bundle needs (1 to 100); the answer's `bundle.missing` says how many the owner is short, and the default limit rises to it. */
+  minItems?: number;
   excludeSeen?: boolean;
   /** Default true. `false` lets an anchor that also ranks stay in `viewed_together` and `bought_together`. */
   excludeAnchors?: boolean;
@@ -1016,7 +1021,7 @@ export interface RecommendRequest {
   slot?: string;
   catalog?: string;
   /** for_you, similar, bought_together, viewed_together, trending, new_for_you, recently_viewed,
-   * popular_in_segment, back_in_stock, price_dropped, popular, newest, recently_updated, lookalike, from_followed, ending_soon (items whose availableUntil is within 72 hours, soonest first), more_from_owner (kebab case accepted). */
+   * popular_in_segment, back_in_stock, price_dropped, popular, newest, recently_updated, lookalike, from_followed, ending_soon (items whose availableUntil is within 72 hours, soonest first), more_from_owner, bundle_with (kebab case accepted). */
   strategy?: string;
   /**
    * Lookalike strategy only: the first request and session (referrer, utm {source, medium,
@@ -1029,6 +1034,8 @@ export interface RecommendRequest {
   itemId?: string;
   /** Anchor items (at most 50), each an id or `{id, weight}`; replace `itemId` (sending both is a 400 naming `itemId`). */
   itemIds?: Array<string | { id: string; weight?: number }>;
+  /** `bundle_with`: the items in the cart, besides or instead of `itemId` (at most 100). The bundle is of the owner of `itemId`, else the owner most of them share. They are left out of the answer. */
+  cartItemIds?: string[];
   segmentId?: string;
   /** Where the answer is shown (MK-86): the word of `context.surface`, for example `app`. */
   surface?: string;
@@ -1204,6 +1211,8 @@ export interface Recommendations {
   toppedUp?: number;
   /** `fallback: "below_min"`: how many items were found (the list is empty). */
   available?: number;
+  /** `bundle_with`: the owner every item is from and how full the bundle is. */
+  bundle?: { owner: string; anchorCount: number; minItems: number; missing: number; available: number };
   /** Paged answers (RC-50): the cursor of the next page (send it as `cursor`); absent on the last page. */
   nextCursor?: string;
   /** The level of the signal behind the first item (RC-60); absent for strategies with no co-signals. */
@@ -3376,6 +3385,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
       locale?: string;
       /** With `explain: true`: also `reasonText` and `reasonKind` on each explained value, in this locale (PF-103). */
       explainLocale?: string;
+      /** With the interests section: drop network interests whose newest signal is older than this bucket (PF-36). */
+      networkRecency?: "7d" | "30d" | "90d";
       /** "merged" (default), or "property": only what this property's own events built. */
       scope?: "merged" | "property";
       /** Edge deadline in ms (20..3000): past it the answer is `{known: false, fallback: "deadline"}`. */
@@ -3412,6 +3423,11 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
     if (o.explain) q.push(`explain=${o.explain === "display" ? "display" : "1"}`);
     if (o.locale) q.push(`locale=${encodeURIComponent(o.locale)}`);
     if (o.explainLocale) q.push(`explainLocale=${encodeURIComponent(o.explainLocale)}`);
+    if (o.networkRecency) {
+      if (!["7d", "30d", "90d"].includes(o.networkRecency))
+        throw new RangeError('profile: networkRecency is "7d", "30d" or "90d"');
+      q.push(`networkRecency=${o.networkRecency}`);
+    }
     if (o.scope) q.push(`scope=${o.scope}`);
     if (o.afterEvent) {
       q.push(`afterEvent=${encodeURIComponent(o.afterEvent)}`);
