@@ -2117,12 +2117,12 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
     if (!o.propertyKey.startsWith("bvp_")) this.#log.warn("propertyKey should start with bvp_");
     this.#retry = { maxRetries: 10, baseDelayMs: 1000, maxDelayMs: 60_000, ...o.retry };
     this.#proxy = o.proxy === undefined ? undefined : proxyEndpoint(o.proxy);
-    const host = this.#proxy ?? o.endpoint;
+    const groupHost = this.#proxy ?? o.endpoint;
     this.groupReads = o.groupToken
       ? groupClient({
           token: o.groupToken,
           group: o.groupId ?? "",
-          ...(host ? { host } : {}),
+          ...(groupHost ? { host: groupHost } : {}),
           ...(o.fetch ? { fetch: o.fetch } : {}),
         })
       : undefined;
