@@ -754,6 +754,11 @@ export interface Flag {
   start_at?: string | null;
   end_at?: string | null;
   /**
+   * Exposure epoch (AJ-83): raised each time an experiment on the flag starts or resumes. It is part
+   * of the exposure memory's key, so a new epoch sends each exposure again. Absent: 0.
+   */
+  epoch?: number;
+  /**
    * `personalization` (default) or `necessary` (AJ-67): an operational flag, evaluated without the
    * personalization purpose; it cannot target by audience or prediction score.
    */
@@ -3194,7 +3199,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
     if (count) this.#countUsage(key, d.variant);
     const by = flag.bucket_by ?? "subject";
     const bucketId = by === "subject" ? subject : opts.bucketId || this.#fid || subject;
-    const seen = `${key}\u0000${d.variant}\u0000${bucketId}`;
+    const seen = `${key}\u0000${d.variant}\u0000${bucketId}\u0000${flag.epoch ?? 0}`;
     // a necessary flag's exposure still needs analytics consent (the SDK's consent status)
     let exposure: Record<string, unknown> | undefined;
     if (expose && d.exposure && subject && this.#status === "granted" && !this.#exposed.has(seen)) {
