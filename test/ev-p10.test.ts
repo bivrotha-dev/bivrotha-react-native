@@ -24,6 +24,7 @@ describe("sentAt on every attempt (EV-28, EV-Q18)", () => {
       logger: quiet,
       now: () => t,
       fetch: async (_u, i) => {
+        if (String(_u).includes("/v1/consent/self")) return new Response("{}", { status: 202 });
         attempts.push(JSON.parse(String(i?.body)));
         if (failures-- > 0) throw new Error("offline");
         return new Response("{}", { status: 202 });
@@ -60,6 +61,7 @@ describe("old queues (EV-27)", () => {
       logger: quiet,
       now: () => t,
       fetch: async (_u, i) => {
+        if (String(_u).includes("/v1/consent/self")) return new Response("{}", { status: 202 });
         if (down) throw new Error("offline");
         for (const e of (JSON.parse(String(i?.body)) as Batch).events) sent.push(e.eventName);
         return new Response("{}", { status: 202 });

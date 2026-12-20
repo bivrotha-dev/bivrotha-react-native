@@ -125,6 +125,31 @@ All three fail closed (fallback, `{}`, `[]`) with no network call unless analyti
 `granted` **and** personalization is on. Flags are read once from `GET /v1/flags` and evaluated on
 the device with the same FNV-1a bucketing as the engine, so a user sees the same variant everywhere.
 
+## Consent per purpose
+
+```ts
+await bv.setConsent({ analytics: true, personalization: true, advertising: false }, { noticeVersion: "app-3" });
+bv.consentState(); // { analytics: "granted", personalization: "granted", advertising: "denied", measurement: "unknown" }
+await bv.setConsent({ analytics: false, personalization: false, advertising: false, measurement: false }); // withdraw
+```
+
+The answer is written with `PUT /v1/consent/self` (public key) before the first batch and withdrawn with
+`DELETE /v1/consent/self`; only analytics, measurement, personalization and advertising can be granted
+from a device. Each event carries the purposes granted so far. Once the device has a stored answer, every later write (including the `DELETE` of a withdrawal)
+needs a visitor token: mint it on your server (`POST /v1/visitor-tokens`) and pass it as the
+`visitorToken` option (string or function); without it the edge answers `401 visitor_token_required`
+and the SDK reports a permanent 401. `recordConsent: false` keeps the old
+`consent.revoke` event. `setConsent("granted" | "denied")` still works.
+
+With `storedConsent: true`, `identify()` and `resume()` call `syncConsent()`, which applies the signed-in
+person's stored answer on this device (a local denial wins).
+
+### Consent on a shared device
+
+`reset()` puts consent back to `unknown`, deletes the stored status, anonymous id and personalization
+switch, and drops a static `visitorToken` option. **Nothing is sent after `reset()` until `setConsent` is
+called again**: show your consent screen after sign-out.
+
 ## Behaviour
 
 | State             | Memory                  | Disk                                                                                          | Network                                                 |

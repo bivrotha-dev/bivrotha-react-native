@@ -26,7 +26,9 @@ const storage = (): Storage => {
 for (const c of cases) {
   it(`wrongRegion: ${c.name}`, async () => {
     let requests = 0;
-    const f: typeof fetch = async () => {
+    const f: typeof fetch = async (u) => {
+      // the consent record (PUT /v1/consent/self) is not one of the batches the cases count
+      if (String(u).includes("/v1/consent/self")) return new Response("{}", { status: 202 });
       requests++;
       return new Response(JSON.stringify(c.response.body), { status: c.response.status });
     };

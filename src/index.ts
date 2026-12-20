@@ -8,6 +8,20 @@ import {
 import { APP_HEADER, appId as hostAppId } from "./app-id.js";
 import { APP_TOKEN_HEADER, type AppAttestor, AppTokens, isAppTokenRoute } from "./app-token.js";
 import { toWireBatch } from "./batch.js";
+import {
+  type ConsentAnswer,
+  type ConsentOptions,
+  type ConsentPurposeName,
+  cleanAnswer,
+  legacyAnswer,
+  mergePending,
+  type PendingConsent,
+  type PurposeStatus,
+  selfBody,
+  type StoredConsent,
+  storedStatus,
+  wirePurposes,
+} from "./consent.js";
 import type {
   LookalikeResponse,
   LookalikeScoreResponse,
@@ -42,6 +56,14 @@ const SUBSCRIPTIONS_ROUTE = "/v1/subscriptions";
 // App lifecycle, screens, deep links and push tokens live in ./lifecycle (pass RN modules in).
 export type { ReadMeta, ServerTiming } from "./deadline.js";
 export type ConsentStatus = "granted" | "denied" | "unknown";
+export type {
+  ConsentAnswer,
+  ConsentOptions,
+  ConsentPurposeName,
+  StoredConsent,
+} from "./consent.js";
+/** PUT and DELETE: a device records its own person's answer with the public key (CS-27). */
+const CONSENT_SELF = "/v1/consent/self";
 /** `status()`: `wrong_region` once the edge refused the property as pinned to another region. */
 export type ClientStatus = "ok" | "wrong_region";
 /** The body of a `421 wrong_region` answer. */
@@ -491,6 +513,21 @@ export interface Options {
   consent?: ConsentStatus;
   /** Whether the personalization purpose is already granted (see `consent`). Default false. */
   personalization?: boolean;
+  /**
+   * Write the person's answer to the edge when `setConsent` changes it (CS-27): `PUT
+   * /v1/consent/self` with the public key before the first batch (so it is not dropped for lack of
+   * stored consent), `DELETE /v1/consent/self` on a withdrawal instead of the `consent.revoke`
+   * event. The answer is an unverified receipt (source `sdk`) and only first-party purposes can be
+   * granted. Set false when your own server records consent (`PUT /v1/consent/{subject}`); the old
+   * `consent.revoke` event is then sent as before. Default true.
+   */
+  recordConsent?: boolean;
+  /**
+   * Use the consent stored for the signed-in person (CS-12): `identify()` and `resume()` call
+   * `syncConsent()`, which reads the visitor's profile document and applies what it grants and
+   * denies. A local denial always wins. Needs `visitorToken` once the person is known. Default false.
+   */
+  storedConsent?: boolean;
   /**
    * Oldest event, in ms, still sent. Default 395 days, the edge's own limit
    * (`maxBackfillAgeSeconds` of GET /v1/limits): an event older than 30 days is taken on the
@@ -1208,6 +1245,13 @@ async function failed(res: Response, what: string): Promise<never> {
   throw await toError(res, what);
 }
 
+/** The purposes other than analytics, all unknown. */
+const unknownPurposes = (): Record<"advertising" | "measurement" | "personalization", PurposeStatus> => ({
+  advertising: "unknown",
+  measurement: "unknown",
+  personalization: "unknown",
+});
+
 export class Bivrotha<E extends EventMap = RegisteredEvents> {
   #o: Options;
   #log: Logger;
@@ -1216,6 +1260,15 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   #proxy: string | undefined;
   #status: ConsentStatus = "unknown";
   #personalization = false;
+  /** The other purposes of the answer (analytics is `#status`, personalization `#personalization`). */
+  #purposes = unknownPurposes();
+  /** An answer waiting to be written to the edge (retried with the queue). */
+  #pendingConsent: PendingConsent | undefined;
+  #sendingConsent: Promise<boolean> | undefined;
+  /** Consecutive retryable failures of the consent write: counted toward retry.maxRetries. */
+  #consentFailures = 0;
+  /** A visitor token given as an option belongs to the person it was minted for: reset() drops it. */
+  #tokenDropped = false;
   #mem: WireEvent[] = [];
   #anon = uuidv7();
   #fid: string | undefined;
@@ -1298,7 +1351,10 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
         ),
     );
     if (o.consent !== undefined && o.consent !== "unknown") {
-      this.#init = this.setConsent(o.consent).catch((e: unknown) => this.#report("send", e));
+      // the state the app already holds: applied, never written to the edge
+      this.#init = this.#applyConsent(o.consent, legacyAnswer(o.consent), {}, false).catch(
+        (e: unknown) => this.#report("send", e),
+      );
     }
   }
 
@@ -1422,9 +1478,65 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     return this.#anon;
   }
 
-  async setConsent(s: ConsentStatus): Promise<void> {
+  /**
+   * The person's answer, per purpose (CS-27): `{ analytics?, personalization?, advertising?,
+   * measurement? }`, true or false; a purpose left out is not touched. `analytics: true` opens the
+   * queue, as before. The answer is written to the edge before the first batch (`PUT
+   * /v1/consent/self`, an unverified receipt with source `sdk`; see `recordConsent`) and a
+   * purpose moved to false is written as false; every purpose false is a withdrawal
+   * (`DELETE /v1/consent/self`) and purges what is stored here. Each event carries the purposes
+   * granted so far. Only first-party purposes can be granted from a device.
+   */
+  setConsent(answer: ConsentAnswer, options?: ConsentOptions): Promise<void>;
+  /**
+   * Superseded by the per-purpose form (the single switch): `"granted"` is `{ analytics: true }`, `"denied"` is every
+   * purpose false, `"unknown"` leaves the edge alone. Pass the answer per purpose.
+   */
+  setConsent(status: ConsentStatus): Promise<void>;
+  async setConsent(
+    arg: ConsentStatus | ConsentAnswer,
+    options: ConsentOptions = {},
+  ): Promise<void> {
+    if (typeof arg === "string") return this.#applyConsent(arg, legacyAnswer(arg), options, true);
+    const answer = cleanAnswer(arg);
+    const analytics = answer.analytics;
+    const status = analytics === undefined ? this.#status : analytics ? "granted" : "denied";
+    return this.#applyConsent(status, answer, options, true);
+  }
+
+  /** The answer per purpose as this client holds it: granted, denied or unknown. */
+  consentState(): Record<ConsentPurposeName, ConsentStatus> {
+    return {
+      analytics: this.#status,
+      personalization: this.#personalization ? "granted" : this.#purposes.personalization,
+      advertising: this.#purposes.advertising,
+      measurement: this.#purposes.measurement,
+    };
+  }
+
+  /**
+   * Applies `status` to analytics and `answer` to the other purposes. `record` writes the change
+   * to the edge (setConsent does; the state the app already holds, and what the stored consent
+   * says, are applied without writing).
+   */
+  async #applyConsent(
+    s: ConsentStatus,
+    answer: ConsentAnswer | undefined,
+    options: ConsentOptions,
+    record: boolean,
+  ): Promise<void> {
     const was = this.#status;
+    const held = this.consentState();
     this.#status = s;
+    if (answer) {
+      for (const p of ["advertising", "measurement", "personalization"] as const) {
+        const v = answer[p];
+        if (v !== undefined) this.#purposes[p] = v ? "granted" : "denied";
+      }
+      if (answer.personalization !== undefined) this.#personalization = answer.personalization;
+    }
+    if (record && answer && Object.keys(answer).length > 0 && this.#o.recordConsent !== false)
+      this.#pendingConsent = mergePending(this.#pendingConsent, answer, options);
     if (s === "granted" && was !== "granted") {
       const saved = await this.#o.storage.getItem(AKEY);
       if (saved) this.#anon = saved;
@@ -1454,11 +1566,12 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       }
       this.#mem = [];
       await this.#serial(() => this.#queue.push(pending, this.#o.maxQueue ?? 500));
-      await this.#flush();
+      await this.#flush(); // the answer goes first (drain), so the first batch is not dropped
     } else if (s !== "granted" && was === "granted") {
       this.#mem = [];
       this.#accounts = []; // the list of accounts on this device goes with the stored one
       this.#personalization = false;
+      if (s === "unknown") this.#purposes = unknownPurposes();
       this.#flags = undefined;
       this.#disarm();
       this.#attempt = 0;
@@ -1470,20 +1583,139 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       this.#fid = undefined;
       await this.#o.storage.removeItem(PKEY);
       await this.#o.storage.removeItem(ACKEY);
-      // revoke notice carries no profile data and is never stored
-      await this.#post([this.#make("consent.revoke", {})]).catch(() => {});
+      // Revoke notice: carries no profile data and is never stored. With recordConsent the
+      // withdrawal is DELETE /v1/consent/self (below), which the edge applies for real.
+      if (this.#o.recordConsent === false)
+        await this.#post([this.#make("consent.revoke", {})]).catch(() => {});
     }
     if (s === "denied") this.#mem = [];
-  }
-
-  /** Grants or withdraws the personalization purpose (flags, features, recommendations). */
-  async setPersonalization(on: boolean): Promise<void> {
-    this.#personalization = on;
-    if (!on) this.#flags = undefined;
-    if (this.#status === "granted") {
-      if (on) await this.#o.storage.setItem(PKEY, "1");
+    if (s === "granted" && answer?.personalization !== undefined) {
+      if (answer.personalization) await this.#o.storage.setItem(PKEY, "1");
       else await this.#o.storage.removeItem(PKEY);
     }
+    if (answer?.personalization === false) this.#flags = undefined;
+    // CS-35: one purpose withdrawn while analytics stays granted. With recordConsent the denial is
+    // the PUT /v1/consent/self above; without it the edge is told by a consent.revoke notice naming
+    // just that purpose. Queued events carry the analytics purpose only: nothing to drop.
+    if (record && this.#o.recordConsent === false && s === "granted" && was === "granted") {
+      const now = this.consentState();
+      const withdrawn = (["advertising", "measurement", "personalization"] as const).filter(
+        (p) => held[p] === "granted" && now[p] === "denied",
+      );
+      if (withdrawn.length)
+        await this.#post([this.#make("consent.revoke", { purposes: withdrawn })]).catch(() => {});
+    }
+    if (this.#pendingConsent) await this.#sendConsent().catch(() => false);
+  }
+
+  /**
+   * Writes the waiting answer to the edge. True when nothing is waiting any more (written, or
+   * refused for good and reported); false when it must be retried (offline, 408, 429, 5xx). One
+   * write at a time; a later call waits for the one running.
+   */
+  #sendConsent(): Promise<boolean> {
+    if (!this.#pendingConsent) return Promise.resolve(true);
+    this.#sendingConsent ??= this.#writeConsent().finally(() => {
+      this.#sendingConsent = undefined;
+    });
+    return this.#sendingConsent;
+  }
+
+  async #writeConsent(): Promise<boolean> {
+    const p = this.#pendingConsent;
+    if (!p || this.#halted || this.#destroyed) return true;
+    const body = { ...p, purposes: { ...p.purposes } };
+    // a granted analytics answer carries the personalization this install already holds
+    const carry = p.purposes.analytics === true && body.purposes.personalization === undefined;
+    if (!p.withdraw && carry && this.#personalization) body.purposes.personalization = true;
+    let res: Response;
+    try {
+      res = await this.#fetch(
+        `${this.#base()}${CONSENT_SELF}?k=${encodeURIComponent(this.#o.propertyKey)}`,
+        {
+          method: p.withdraw ? "DELETE" : "PUT",
+          headers: { "content-type": "application/json", ...this.#visitorHeaders() },
+          body: JSON.stringify(selfBody(this.#anon, body)),
+        },
+        this.#failures,
+      );
+    } catch (e) {
+      this.#log.info("consent write failed, will retry", e);
+      return false;
+    }
+    if (res.ok) {
+      if (this.#pendingConsent === p) this.#pendingConsent = undefined;
+      return true;
+    }
+    const err = await toError(res, "consent");
+    if (res.status === 421 && err.code === "wrong_region") {
+      await this.#halt(err);
+      return true;
+    }
+    const permanent = res.status >= 400 && !err.retryable;
+    const max = this.#retry.maxRetries;
+    if (!permanent && (max <= 0 || ++this.#consentFailures < max)) {
+      this.#log.info(`consent write failed (status ${res.status}), will retry`);
+      return false;
+    }
+    // refused for good (a server-only scope, a visitor token the edge refuses) or out of retries
+    this.#consentFailures = 0;
+    if (this.#pendingConsent === p) this.#pendingConsent = undefined;
+    this.#report("consent", err);
+    return true;
+  }
+
+  /**
+   * Applies the consent stored for the signed-in person (CS-12): reads the visitor's profile
+   * document (needs `visitorToken` once the person is known) and takes what it grants and denies.
+   * A local denial always wins; a stored denial reaches this device. Nothing is written back.
+   * `identify()` and `resume()` call it when the `storedConsent` option is on.
+   */
+  async syncConsent(): Promise<void> {
+    await this.#init;
+    if (this.#destroyed || this.#halted) return;
+    const subject = this.#anon;
+    let res: Response;
+    try {
+      const path = ROUTES.profile.replace("{subject}", encodeURIComponent(subject));
+      const k = encodeURIComponent(this.#o.propertyKey);
+      res = await this.#fetch(`${this.#base()}${path}?k=${k}&sections=consent`, {
+        headers: this.#visitorHeaders(),
+      });
+    } catch {
+      return; // offline: what was known stays
+    }
+    if (!res.ok) return;
+    const doc = ((await res.json().catch(() => ({}))) as { consent?: StoredConsent }).consent;
+    if (!doc || subject !== this.#anon) return; // reset() ran while the document was on its way
+    const have = this.consentState();
+    const answer: ConsentAnswer = {};
+    for (const p of ["analytics", "personalization", "advertising", "measurement"] as const) {
+      const stored = storedStatus(doc, p);
+      if (stored === "denied" && have[p] !== "denied") answer[p] = false;
+      else if (stored === "granted" && have[p] === "unknown") answer[p] = true;
+    }
+    if (Object.keys(answer).length === 0) return;
+    const analytics = answer.analytics;
+    await this.#applyConsent(
+      analytics === undefined ? this.#status : analytics ? "granted" : "denied",
+      answer,
+      {},
+      false,
+    );
+  }
+
+  /**
+   * Grants or withdraws the personalization purpose (flags, features, recommendations).
+   * The same as `setConsent({ personalization: on })`; while analytics consent is not
+   * granted it only sets the local switch and writes nothing to the edge.
+   */
+  async setPersonalization(on: boolean): Promise<void> {
+    if (this.#status === "granted")
+      return this.#applyConsent("granted", { personalization: on }, {}, true);
+    this.#personalization = on;
+    this.#purposes.personalization = on ? "granted" : "denied";
+    if (!on) this.#flags = undefined;
   }
 
   /**
@@ -1588,6 +1820,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     if (accountId !== this.#accountId) await this.#deviceAccount(accountId);
     this.#accountId = accountId;
     await this.#track("identify", {}, options);
+    if (this.#o.storedConsent) await this.syncConsent();
   }
 
   /**
@@ -1713,7 +1946,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   async reset(): Promise<void> {
     // CS-79: the old anonymous id's visitor tokens stop working. Fire and forget: reset never waits
     // on the network, and the token expires on its own if this call is lost.
-    const vt = this.#visitorToken ?? this.#o.visitorToken;
+    const vt = this.#token();
     if (vt && this.#status === "granted") {
       const url = `${this.#base()}${ROUTES.visitorTokensRevoke}`;
       this.#send(`${url}?k=${encodeURIComponent(this.#o.propertyKey)}`, {
@@ -1723,6 +1956,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       }).catch(() => {});
     }
     this.#visitorToken = undefined;
+    this.#tokenDropped = true; // the option's token was the old person's
     this.#accountId = undefined;
     this.#groupId = undefined;
     this.#role = undefined;
@@ -1736,15 +1970,21 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     this.#disarm();
     this.#attempt = 0;
     this.#failures = 0;
-    // before consent nothing was stored, so there is nothing to remove
+    // CS-14: the next person starts with nothing. The consent state goes back to unknown (so
+    // nothing is sent until setConsent is called again) and what was stored for the old person is
+    // removed: queue, anonymous id, first id and the personalization switch. The old id keeps its
+    // receipts on the edge and is never read for the new one. The list of accounts on this device
+    // stays (the shared-device cap).
+    this.#status = "unknown";
+    this.#personalization = false;
+    this.#purposes = unknownPurposes();
+    this.#pendingConsent = undefined;
+    this.#consentFailures = 0;
     this.#fid = undefined;
-    if (this.#status === "granted") {
-      await this.#serial(() => this.#queue.clear());
-      await this.#o.storage.setItem(AKEY, this.#anon);
-      // a new person on this device: their first id is the new anonymous id
-      this.#fid = this.#anon;
-      await this.#o.storage.setItem(FKEY, this.#fid);
-    }
+    await this.#serial(() => this.#queue.clear());
+    await this.#o.storage.removeItem(AKEY);
+    await this.#o.storage.removeItem(FKEY);
+    await this.#o.storage.removeItem(PKEY);
   }
 
   /**
@@ -1767,6 +2007,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    * config unless `remoteConfig: false`, then flushes.
    */
   async resume(): Promise<void> {
+    if (this.#o.storedConsent && !this.#destroyed) await this.syncConsent();
     if (this.#status !== "granted" || this.#destroyed) return;
     if (this.#o.remoteConfig !== false && this.#online) await this.refreshConfig().catch(() => {});
     await this.flush();
@@ -1805,6 +2046,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
 
   /** A flush nobody awaits (timer, connectivity): a failure is reported, never left unhandled. */
   #flushSoon(): void {
+    // an answer still waiting (a withdrawal made offline) goes out whatever the consent status is
+    if (this.#pendingConsent) void this.#sendConsent().catch(() => false);
     this.flush().catch((e: unknown) => this.#report("send", e));
   }
 
@@ -1840,6 +2083,9 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   async #drain(): Promise<void> {
     for (;;) {
       if (this.#status !== "granted" || this.#destroyed || this.#halted || !this.#online) return;
+      // the answer reaches the edge before the first batch (CS-27); a retryable failure waits
+      if (!(await this.#sendConsent())) return this.#backoff();
+      if (this.#status !== "granted" || this.#destroyed || this.#halted) return;
       // after every track() already queued
       const batch: Batch | null = await this.#serial(() => this.#queue.head());
       if (!batch) return;
@@ -2509,8 +2755,13 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     this.#visitorToken = token;
   }
 
+  /** The visitor token in force: the one set, else the option (until reset() drops it). */
+  #token(): string | undefined {
+    return this.#visitorToken ?? (this.#tokenDropped ? undefined : this.#o.visitorToken);
+  }
+
   #visitorHeaders(): Record<string, string> {
-    const t = this.#visitorToken ?? this.#o.visitorToken;
+    const t = this.#token();
     return t ? { "X-Bivrotha-Visitor": t } : {};
   }
 
@@ -2814,8 +3065,9 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       subject: this.#accountId
         ? { propertyIdScoped: this.#anon, accountId: this.#accountId }
         : { propertyIdScoped: this.#anon },
-      // the edge rejects events without a purpose; events only leave after analytics consent
-      purposes: ["PURPOSE_ANALYTICS"],
+      // the edge rejects events without a purpose; events only leave after analytics consent.
+      // Analytics always, plus each other purpose granted so far (CS-27).
+      purposes: wirePurposes(this.consentState()),
       context,
       ...((to?.groupId ?? this.#o.groupId) ? { groupId: to?.groupId ?? this.#o.groupId } : {}),
       attributes: { ...attributes, ...extra },
