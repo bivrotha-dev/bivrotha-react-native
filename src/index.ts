@@ -39,6 +39,7 @@ import type {
 import { createFirstPartyHandoff } from "./first-party.js";
 import { type GroupClient, groupClient } from "./group.js";
 import type { ClientLike } from "./lifecycle.js";
+import { preferenceKeysParam } from "./preference-keys.js";
 import { type Batch, byteLength, Queue } from "./queue.js";
 import { MAX_QUOTA_REST_MS, MIN_QUOTA_REST_MS, quotaStopOf } from "./quota.js";
 import { recommendQuery } from "./recommend-query.js";
@@ -3417,8 +3418,11 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
    * carries its `aspect`. `get({ keys })` reads only those entries, by either name.
    */
   readonly preferences = {
-    get: (o: { keys?: string[] } = {}): Promise<Preferences | null> =>
-      this.#prefs("GET", undefined, o.keys === undefined ? "" : `&keys=${this.#prefKeys(o.keys)}`),
+    get: async (o: { keys?: string[] } = {}): Promise<Preferences | null> => {
+      const q =
+        o.keys === undefined ? "" : `&keys=${encodeURIComponent(preferenceKeysParam(o.keys))}`;
+      return this.#prefs("GET", undefined, q);
+    },
     set: (values: Record<string, unknown>): Promise<Preferences | null> =>
       this.#prefs("PUT", { values }),
     /**
@@ -3614,18 +3618,6 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
 
   #msgPath(): string {
     return ROUTES.messages.replace("{subject}", encodeURIComponent(this.subjectId()));
-  }
-
-  /** The `keys` of a preferences read (PF-71): 1..50 preference keys, each a name or `domain.field`. */
-  #prefKeys(keys: string[]): string {
-    if (keys.length < 1 || keys.length > 50)
-      throw new RangeError("preferences.get: keys takes 1..50 keys");
-    const bad = keys.find((k) => !/^[a-z][a-z0-9_]{0,63}(\.[a-z][a-z0-9_]{0,63})?$/.test(k));
-    if (bad !== undefined)
-      throw new RangeError(
-        `preferences.get: ${JSON.stringify(bad)} is not a preference key (a name, or an aspect key such as commerce.favorite_brands)`,
-      );
-    return encodeURIComponent([...new Set(keys)].join(","));
   }
 
   async #prefs<T = Preferences>(
