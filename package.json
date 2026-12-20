@@ -9,7 +9,7 @@
   "license": "Apache-2.0",
   "sideEffects": false,
   "engines": {
-    "react-native": ">=0.73"
+    "react-native": ">=0.70.0"
   },
   "main": "./dist/index.js",
   "module": "./dist/esm/index.js",
@@ -50,7 +50,8 @@
     "prepack": "npm run build",
     "typecheck": "tsc --noEmit -p .",
     "lint": "biome ci .",
-    "test": "pnpm build && vitest run"
+    "test": "pnpm build && vitest run",
+    "smoke": "node test/hermes-smoke.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "catalog:",
@@ -63,6 +64,23 @@
     "vitest": "catalog:"
   },
   "peerDependencies": {
-    "react": ">=18"
+    "@react-native-async-storage/async-storage": ">=1.17.0",
+    "expo": ">=47.0.0",
+    "react": ">=18.0.0",
+    "react-native": ">=0.70.0"
+  },
+  "peerDependenciesMeta": {
+    "@react-native-async-storage/async-storage": {
+      "optional": true
+    },
+    "expo": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "react-native": {
+      "optional": true
+    }
   }
 }
