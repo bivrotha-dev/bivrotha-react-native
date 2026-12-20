@@ -710,6 +710,8 @@ export interface RecItem {
   preferences?: string[];
   /** `true` on an item `topUp` added from a fallback strategy; its `reason.code` says which. */
   fallback?: boolean;
+  /** Blended answers: the component (strategy) that supplied this item. */
+  strategy?: string;
   /** Provenance of the reason: first_party, profile_interests or catalog. */
   source?: "first_party" | "profile_interests" | "catalog";
   asOf?: string;
@@ -950,6 +952,21 @@ export interface RecommendRequest {
   minItems?: number;
   /** `true` fills a list shorter than `limit` from `fallbacks`; each added item has `fallback: true`. The answer's `toppedUp` counts them. */
   topUp?: boolean;
+  /**
+   * `true` stores the whole ranked list (up to 1000 items) for 30 minutes after its last read and
+   * answers `nextCursor` (RC-50); send it as `cursor` for the next page, or use `recommendationPages`.
+   * Not with `candidateIds`, `candidates` or `query`. A slot can store a default.
+   */
+  paging?: boolean;
+  /** The `nextCursor` of an earlier paged answer: the next `limit` items of the same list. Only `limit` and `fields` may accompany it; an expired list answers 410 `cursor_expired`. */
+  cursor?: string;
+  /**
+   * Blend 2 to 5 strategies into one list (RC-58), interleaved by `share`; the answer's strategy is
+   * `mix`, `mix` on the answer says how many items each component served and each item's `strategy`
+   * names its component. Not with `strategy`, `candidateIds`, `candidates`, `query`, `offset` or
+   * `personalWeight`. A slot can store a default.
+   */
+  mix?: RecommendMixEntry[];
   purpose?: string;
   /**
    * Catalog fields to return per item (at most 32; an unknown name answers 400 naming `fields[n]`).
@@ -969,6 +986,28 @@ export interface RecommendRequest {
    * (kind `recommend`); a 400, 401, 403, 404, 413 or 421 always throws.
    */
   throwOnError?: boolean;
+}
+
+/** One component of a `mix`: the shares are relative and normalised to sum to 1. */
+export interface RecommendMixEntry {
+  strategy: string;
+  /** Greater than 0. */
+  share: number;
+  /** Anchor item of this component alone. */
+  itemId?: string;
+  /** Anchor items of this component alone (at most 50). */
+  itemIds?: string[];
+  /** Segment of this component alone (popular_in_segment). */
+  segmentId?: string;
+}
+
+/** What one component of a blended answer served. */
+export interface RecommendMixServed {
+  strategy: string;
+  share: number;
+  served: number;
+  /** Why it served nothing: `no_subject`, `no_consent`, `cold_start`, `unknown_item` ... */
+  fallback?: string;
 }
 
 /** The recommend response. Send `recId` with recommendation_shown / clicked / converted. */
@@ -996,6 +1035,10 @@ export interface Recommendations {
   toppedUp?: number;
   /** `fallback: "below_min"`: how many items were found (the list is empty). */
   available?: number;
+  /** Paged answers (RC-50): the cursor of the next page (send it as `cursor`); absent on the last page. */
+  nextCursor?: string;
+  /** Blended answers (RC-58): how many items each component served. */
+  mix?: RecommendMixServed[];
   /** False when the list was built without the person's profile (no consent, or no signal). */
   personalized?: boolean;
   /** The request's scope, echoed. */
@@ -1080,7 +1123,7 @@ type RawItem = {
 };
 
 export function toRecItem(raw: RawItem & Record<string, unknown>): RecItem | null {
-  const { id, itemId, score, relevance, scores, reason, preferences, fallback, ...rest } = raw;
+  const { id, itemId, score, relevance, scores, reason, preferences, fallback, strategy, ...rest } = raw;
   const key = id ?? itemId;
   if (typeof key !== "string") return null;
   const out: RecItem = { id: key, score: score ?? 0 }; // protojson omits zero doubles
@@ -1089,6 +1132,7 @@ export function toRecItem(raw: RawItem & Record<string, unknown>): RecItem | nul
   if (reason) out.reason = reason;
   if (preferences) out.preferences = preferences;
   if (fallback === true) out.fallback = true;
+  if (typeof strategy === "string") out.strategy = strategy;
   if (Object.keys(rest).length) out.fields = rest;
   return out;
 }
@@ -1116,6 +1160,8 @@ function toRecommendations(
   if (typeof j.total === "number") out.total = j.total;
   if (typeof j.toppedUp === "number") out.toppedUp = j.toppedUp;
   if (typeof j.available === "number") out.available = j.available;
+  if (j.nextCursor) out.nextCursor = j.nextCursor;
+  if (j.mix) out.mix = j.mix;
   return out;
 }
 
@@ -2646,7 +2692,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       return { fallback: "feature_disabled", personalized: false, items: [] };
     }
     const body: Record<string, unknown> = { ...rest };
-    if (this.#personalization) body.subject = this.subjectId();
+    // a cursor continues its list: the person is the one it was issued for
+    if (this.#personalization && !rest.cursor) body.subject = this.subjectId();
     for (const k of Object.keys(body)) if (body[k] === undefined) delete body[k];
     // the edge answers 50 ms before the app gives up, so a slow engine still gives the non-personal list
     const edgeMs = wait - 50 >= 20 ? Math.min(wait - 50, 5000) : undefined;
@@ -2709,6 +2756,25 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     const out = toRecommendations(j);
     if (serverTiming) out.serverTiming = serverTiming;
     return out;
+  }
+
+  /**
+   * Pages through one ranked list (RC-50): sends `q` with `paging: true`, then each page's
+   * `nextCursor` (with `limit` and `fields`), and yields every page until the last. `limit` (1 to
+   * 100) is the page size, so a list reaches up to 1000 items.
+   */
+  async *recommendationPages(
+    q: Omit<RecommendRequest, "paging" | "cursor"> = {},
+  ): AsyncGenerator<Recommendations, void, undefined> {
+    let page = await this.recommendations({ ...q, paging: true });
+    yield page;
+    while (page.nextCursor) {
+      const next: RecommendRequest = { cursor: page.nextCursor };
+      if (q.limit !== undefined) next.limit = q.limit;
+      if (q.fields !== undefined) next.fields = q.fields;
+      page = await this.recommendations(next);
+      yield page;
+    }
   }
 
   /**
