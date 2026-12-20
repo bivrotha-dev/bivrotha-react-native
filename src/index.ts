@@ -57,6 +57,7 @@ import {
   versionKilled,
 } from "./rules.js";
 import type { Storage } from "./storage.js";
+import { type TouchInput, touchAttrs } from "./touch.js";
 import { eventTraceparent } from "./trace.js";
 
 export type { RequestInfo, ResponseInfo } from "./request-hooks.js";
@@ -2502,6 +2503,15 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
     await this.#track(name, attrs ?? {}, opts);
   }
 
+  /**
+   * Records a touch of a declared touch type (MK-53): a `touch` event naming the type and the id of a
+   * partner, a code or a creator link. Attribution credits it like a marketing touch for the type's
+   * lookback. Throws a TypeError on a bad type or an id over 256 characters.
+   */
+  async touch(type: string, id: string, input?: TouchInput, opts?: TrackOptions): Promise<void> {
+    await this.#track("touch", touchAttrs(type, id, input) as Attrs, opts);
+  }
+
   async #track(
     name: string,
     attrs: Attrs = {},
@@ -4429,6 +4439,7 @@ export {
 } from "./rules.js";
 export type { KeyValueLike, SqlDatabaseLike, Storage } from "./storage.js";
 export { mmkvStorage, sqliteStorage } from "./storage.js";
+export { TOUCH_ID_MAX, type TouchInput, touchAttrs } from "./touch.js";
 
 /** One aspect worth asking the user next (PF-119). */
 export interface NextQuestion {
