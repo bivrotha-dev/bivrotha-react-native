@@ -4477,6 +4477,7 @@ export type { AppAttestation, AppAttestor } from "./app-token.js";
 export type { FirstPartyRedeemed } from "./first-party.js";
 export { createFirstPartyHandoff, FIRST_PARTY_PARAM } from "./first-party.js";
 export * from "./group.js";
+export { PROFILE_LIMIT_RULE, profileLimitsOf } from "./profile-limits.js";
 export type { UseRecommendations } from "./hooks.js";
 export { RecommendationFeed, useRecommendations } from "./hooks.js";
 export type {
