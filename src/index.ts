@@ -270,6 +270,44 @@ export interface Wearer {
 /** What `wearers.set` takes. */
 export type WearerInput = Pick<Wearer, "label" | "relation" | "sizes" | "halfLifeDays">;
 
+/** Filters of a saved search: an item must fit every one that is given (MK-43). */
+export interface SearchFilters {
+  /** The item's category or one above it, `Women > Coats`. */
+  category?: string;
+  /** Any of these (up to 20). */
+  brand?: string | string[];
+  size?: string | string[];
+  condition?: string | string[];
+  price_min?: number;
+  price_max?: number;
+  /** Three capital letters; required with a price bound. */
+  currency?: string;
+  owner?: string;
+  attributes?: Record<string, string | number | boolean>;
+}
+
+/** What `searches.save` takes: a text or at least one filter. */
+export interface SavedSearchInput {
+  catalog?: string;
+  /** Words an item's title, brand and category contain (simple token matching). */
+  query?: string;
+  filters?: SearchFilters;
+  /** `instant` (default), `daily` (one digest) or `never` (kept as an interest, no alert). */
+  alerts?: "instant" | "daily" | "never";
+}
+
+/** A saved search as the server stores it. */
+export interface SavedSearch {
+  id: string;
+  catalog: string;
+  query: string | null;
+  filters: SearchFilters;
+  alerts: "instant" | "daily" | "never";
+  createdAt: string;
+  updatedAt: string;
+  lastMatchedAt: string | null;
+}
+
 /** Per-call options of `track`. */
 export interface TrackOptions extends SendOptions {
   /** The capacity the person acted in (`context.role`): seller, buyer, staff. Overrides `setRole` and the `role` option. */
@@ -3830,6 +3868,43 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
         : { method, headers: this.#visitorHeaders() },
     );
     if (!res.ok) throw new Error(`wearers: status ${res.status}`);
+    return (await res.json()) as Record<string, unknown>;
+  }
+
+  /**
+   * The person's saved searches (MK-43): standing queries that alert them to new and back-in-stock
+   * items. Like preferences they need only analytics consent (a stable id); the alerts need consent
+   * for recommendations or personalization. `list` is [] and `save`/`remove` resolve null before consent.
+   */
+  readonly searches = {
+    list: async (): Promise<SavedSearch[]> =>
+      ((await this.#search("GET")) as { queries?: SavedSearch[] } | null)?.queries ?? [],
+    save: (id: string, search: SavedSearchInput) => this.#search("PUT", id, search),
+    remove: (id: string) => this.#search("DELETE", id),
+  };
+
+  async #search(
+    method: string,
+    id?: string,
+    body?: SavedSearchInput,
+  ): Promise<Record<string, unknown> | null> {
+    if (this.#status !== "granted") return null;
+    const path =
+      "/v1/profiles/{subject}/standing-queries".replace(
+        "{subject}",
+        encodeURIComponent(this.subjectId()),
+      ) + (id ? `/${encodeURIComponent(id)}` : "");
+    const res = await this.#fetch(
+      `${this.#base()}${path}?k=${encodeURIComponent(this.#o.propertyKey)}`,
+      body
+        ? {
+            method,
+            headers: { "content-type": "application/json", ...this.#visitorHeaders() },
+            body: JSON.stringify(body),
+          }
+        : { method, headers: this.#visitorHeaders() },
+    );
+    if (!res.ok) throw new Error(`searches: status ${res.status}`);
     return (await res.json()) as Record<string, unknown>;
   }
 
