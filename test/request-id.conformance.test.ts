@@ -50,6 +50,7 @@ for (const c of cases) {
     const responses: ResponseInfo[] = [];
     const fixed = c.options.requestId;
     const bv = new Bivrotha({
+      recordConsent: false, // this test does not read the consent write (CS-27)
       propertyKey: "bvp_conf",
       storage: storage(),
       fetch: f,
@@ -70,7 +71,7 @@ for (const c of cases) {
     else expect(id).toBe(c.expect.sent);
     if (c.expect.error) {
       expect(errors[0]?.requestId).toBe(c.expect.error.requestId);
-      expect((errors[0]?.error as BivrothaError).requestId).toBe(c.expect.error.requestId);
+      expect((errors[0]?.error as BivrothaError)?.requestId).toBe(c.expect.error.requestId);
     } else if (!c.expect.response || c.expect.response.status < 400) {
       // a rejected batch (status >= 400) reaches onError as well as onResponse; the case only pins the response
       expect(errors).toHaveLength(0);

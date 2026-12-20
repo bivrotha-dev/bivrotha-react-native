@@ -20,7 +20,7 @@ const cases = (whole as unknown as { inAppOutcomes: { cases: Case[] } }).inAppOu
 describe("in-app message count and outcomes (AJ-54, conformance inAppOutcomes)", () => {
   for (const c of cases)
     it(c.name, async () => {
-      const seen: { url: URL; init?: RequestInit }[] = [];
+      const seen: { url: URL; init?: RequestInit | undefined }[] = [];
       const f: typeof fetch = async (u, init) => {
         const url = new URL(String(u));
         if (url.pathname.includes("/messages")) seen.push({ url, init });

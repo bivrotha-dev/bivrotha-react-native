@@ -10,7 +10,12 @@ const run = (flags: Level4Flag[], key: string, ctx: Level3Context) =>
 
 describe("flags level 4 vectors (AJ-74)", () => {
   it.each(v5.cases)("$name", (c) => {
-    expect(run(v5.flags, c.flag, c.ctx)).toEqual(c.expect);
+    // the vectors predate `rule_id` (AJ-71), which the other flag tests cover
+    const { rule_id: _ruleId, ...got } = run(v5.flags, c.flag, c.ctx) as unknown as Record<
+      string,
+      unknown
+    >;
+    expect(got).toEqual(c.expect);
   });
 
   it("an unknown flag is undefined and a flag above this level serves its default", () => {

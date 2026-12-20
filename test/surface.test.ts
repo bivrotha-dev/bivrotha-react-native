@@ -50,6 +50,7 @@ describe("personalization surface", () => {
   it("fails closed with no network call until both consents are given", async () => {
     const e = edge({ "/v1/flags": { flags: [FLAG] } });
     const c = new Bivrotha({
+      recordConsent: false, // this test does not read the consent write (CS-27)
       propertyKey: "pk",
       storage: mem(),
       fetch: e.f,
@@ -69,6 +70,7 @@ describe("personalization surface", () => {
   it("evaluates flags locally and tracks one $exposure", async () => {
     const e = edge({ "/v1/flags": { flags: [FLAG] } });
     const c = new Bivrotha({
+      recordConsent: false, // this test does not read the consent write (CS-27)
       propertyKey: "pk",
       storage: mem(),
       fetch: e.f,
@@ -91,6 +93,7 @@ describe("personalization surface", () => {
   it("exposure: false reads without an event; exposed() sends one with the rule id (AJ-71)", async () => {
     const e = edge({ "/v1/flags": { flags: [FLAG] } });
     const c = new Bivrotha({
+      recordConsent: false, // this test does not read the consent write (CS-27)
       propertyKey: "pk",
       storage: mem(),
       fetch: e.f,
@@ -132,6 +135,7 @@ describe("personalization surface", () => {
     };
     const e = edge({ "/v1/flags": { environment: "prod", flags: [flag] } });
     const c = new Bivrotha({
+      recordConsent: false, // this test does not read the consent write (CS-27)
       propertyKey: "pk",
       storage: mem(),
       fetch: e.f,
@@ -148,6 +152,7 @@ describe("personalization surface", () => {
 
   it("flag read failure returns the fallback", async () => {
     const c = new Bivrotha({
+      recordConsent: false, // this test does not read the consent write (CS-27)
       propertyKey: "pk",
       storage: mem(),
       endpoint: "https://e",
@@ -169,6 +174,7 @@ describe("personalization surface", () => {
       },
     });
     const c = new Bivrotha({
+      recordConsent: false, // this test does not read the consent write (CS-27)
       propertyKey: "pk",
       storage: mem(),
       fetch: e.f,
@@ -189,6 +195,7 @@ describe("personalization surface", () => {
   it("recommend posts the browser SDK body and maps items", async () => {
     const e = edge({ "/v1/recommend": { items: [{ itemId: "b", score: 2 }, { itemId: "a" }] } });
     const c = new Bivrotha({
+      recordConsent: false, // this test does not read the consent write (CS-27)
       propertyKey: "pk",
       storage: mem(),
       fetch: e.f,
@@ -217,6 +224,7 @@ describe("personalization surface", () => {
       },
     });
     const c = new Bivrotha({
+      recordConsent: false, // this test does not read the consent write (CS-27)
       propertyKey: "pk",
       storage: mem(),
       fetch: e.f,
@@ -257,7 +265,13 @@ describe("personalization surface", () => {
       seen.push({ method: init?.method, client: h?.["x-bivrotha-client"] });
       return new Response("{}");
     };
-    const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: f, endpoint: "https://e" });
+    const c = new Bivrotha({
+      propertyKey: "pk",
+      storage: mem(),
+      fetch: f,
+      endpoint: "https://e",
+      recordConsent: false,
+    });
     await c.setConsent("granted");
     await c.recommendations({ slot: "home" });
     await c.recommendations({ seenIds: ["a"] });

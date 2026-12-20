@@ -35,6 +35,7 @@ async function client(body: unknown = answer) {
     return new Response(recommend ? JSON.stringify(body) : "{}");
   };
   const bv = new Bivrotha({
+    recordConsent: false, // this test does not read the consent write (CS-27)
     propertyKey: "pk",
     storage: mem(),
     fetch: f,
@@ -134,9 +135,11 @@ describe("useRecommendations", () => {
 
   it("reports a failed request as error and no items", async () => {
     const bv = new Bivrotha({
+      recordConsent: false, // this test does not read the consent write (CS-27)
       propertyKey: "pk",
       storage: mem(),
-      fetch: async () => new Response("{}", { status: 500 }),
+      // a 5xx resolves an empty list (RC-79); a 4xx is a mistake in the integration and throws
+      fetch: async () => new Response("{}", { status: 400 }),
       endpoint: "https://e",
       remoteConfig: false,
     });
