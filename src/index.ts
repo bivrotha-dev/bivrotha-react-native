@@ -3368,7 +3368,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
   /**
    * The aspects worth asking this user next, ranked by what the answer would add to the profile
    * (PF-119). Null without personalization consent; `consent: "missing"` answers no questions.
-   * Write the answer with `preferences.set({ aspects: { [key]: value } })`.
+   * Write the answer with `preferences.set({ [key]: value })`: the key is an aspect a person can
+   * state, so the answer is stored as one stated record (PF-71).
    */
   async nextQuestions(
     o: {
@@ -3410,9 +3411,14 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
    * The user's stated preferences. A person can always see, set and clear what they told us, so
    * only analytics consent (a stable id) is needed, not personalization. `set` with null clears
    * one key. Null before consent.
+   *
+   * A key is a name or an aspect key (`domain.field`) the person can state (PF-71): `brand` and
+   * `commerce.favorite_brands` are one entry, stored under the short name, and every entry of a read
+   * carries its `aspect`. `get({ keys })` reads only those entries, by either name.
    */
   readonly preferences = {
-    get: (): Promise<Preferences | null> => this.#prefs("GET"),
+    get: (o: { keys?: string[] } = {}): Promise<Preferences | null> =>
+      this.#prefs("GET", undefined, o.keys === undefined ? "" : `&keys=${this.#prefKeys(o.keys)}`),
     set: (values: Record<string, unknown>): Promise<Preferences | null> =>
       this.#prefs("PUT", { values }),
     /**
@@ -3608,6 +3614,18 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
 
   #msgPath(): string {
     return ROUTES.messages.replace("{subject}", encodeURIComponent(this.subjectId()));
+  }
+
+  /** The `keys` of a preferences read (PF-71): 1..50 preference keys, each a name or `domain.field`. */
+  #prefKeys(keys: string[]): string {
+    if (keys.length < 1 || keys.length > 50)
+      throw new RangeError("preferences.get: keys takes 1..50 keys");
+    const bad = keys.find((k) => !/^[a-z][a-z0-9_]{0,63}(\.[a-z][a-z0-9_]{0,63})?$/.test(k));
+    if (bad !== undefined)
+      throw new RangeError(
+        `preferences.get: ${JSON.stringify(bad)} is not a preference key (a name, or an aspect key such as commerce.favorite_brands)`,
+      );
+    return encodeURIComponent([...new Set(keys)].join(","));
   }
 
   async #prefs<T = Preferences>(
