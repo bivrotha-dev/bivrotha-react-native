@@ -25,6 +25,8 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
   answers `app_token_required` or `app_token_invalid`. New types `AppAttestor` and `AppAttestation`.
 - `recommendations()` sends `GET /v1/recommend` when it sends no subject (personalization off) and every option fits a query; anything else stays a `POST`. Every recommend call sends `X-Bivrotha-Client: react-native/<version>`. Exports `recommendQuery`.
 - `track(name, attrs, { dedupeKey })` (EV-18): one fact, one event whichever system reports it. The key travels in the event envelope; the first event with it is stored and later ones come back `duplicate` (reason `dedupe_key`).
+- `@bivrotha/react-native/aspects/<domain>`: the same per-domain aspect types as `@bivrotha/sdk/aspects/<domain>` (type-only; this package keeps its own copy), and `aspects/index` with `AspectValues`.
+- `preferences.add(key, entries, {ttlDays})`, `preferences.remove`, `preferences.hide(ids)` and `preferences.hiddenItems({cursor, limit})` (PF-73, PF-75), with the types `PreferenceEntry`, `TruncatedWarning` and `HiddenItemsPage`.
 - `routeTemplate(segments)` and `segmentScreenTracker(client)`: Expo Router screens by route template.
   A resolved-looking screen name is marked `screen_unresolved` and warned about in `__DEV__`.
 - Remote `features` switches (`lifecycle`, `deepLinks`, `screens`, `pushToken`, `flags`,

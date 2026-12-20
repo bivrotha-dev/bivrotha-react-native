@@ -439,6 +439,10 @@ it("alias, group ($group_id), kill switch, account cap, profile and preferences"
   await c.setPersonalization(true);
   expect(await c.profile({ explain: true })).toEqual({ known: true });
   expect(calls.at(-1)?.url).toContain("explain=1");
+  // PF-7: read your own write
+  await c.profile({ afterEvent: "e1", waitMs: 800 });
+  expect(calls.at(-1)?.url).toContain("afterEvent=e1&waitMs=800");
+  await expect(c.profile({ afterEvent: "e1", waitMs: 2001 })).rejects.toThrow(RangeError);
   expect(await c.preferences.set({ tone: "short" })).toEqual({ values: { tone: "short" } });
   expect(calls.at(-1)?.method).toBe("PUT");
   await c.preferences.clear({ source: "inferred" });

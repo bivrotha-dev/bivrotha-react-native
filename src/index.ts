@@ -67,8 +67,26 @@ export type PreferenceWarning = {
   message?: string;
   suggestion?: string;
 };
+/** A list was longer than its cap: `dropped` entries went (the oldest of a PATCH, the tail of a PUT). */
+export type TruncatedWarning = { code: "truncated"; key: string; cap: number; dropped: number };
+/**
+ * One element of a list preference (PF-75): a plain value, or the value with its own strength
+ * (`weight` 0..1, default 1), an `expiresAt` in the future, a `note` (200 characters) and the
+ * `addedAt` it was added.
+ */
+export type PreferenceEntry =
+  | string
+  | {
+      value: string;
+      weight?: number;
+      expiresAt?: string | Date;
+      addedAt?: string | Date;
+      note?: string;
+    };
 /** The answer to a preference write: the stored preferences and any warnings. */
-export type PreferenceWrite = Preferences;
+export type PreferenceWrite = Preferences & {
+  warnings?: Array<PreferenceWarning | TruncatedWarning>;
+};
 /** Read results, generated from the edge OpenAPI (tools/sdk-gen). */
 export type {
   LookalikeIndexBuilding,
@@ -88,6 +106,12 @@ export type {
 } from "./edge-types.gen.js";
 /** What `preferences.get` and a write answer (the OpenAPI schema `Preferences`). */
 export type PreferencesDocument = Preferences;
+/** One page of the user's hide list (`hidden_items`). */
+export interface HiddenItemsPage {
+  count: number;
+  items: Array<{ itemId: string; addedAt: string; expiresAt: string | null }>;
+  nextCursor: string | null;
+}
 
 /**
  * The one place an app declares its tracking plan and flags. Empty here; a generated file merges
@@ -162,8 +186,49 @@ export interface TraitOps {
 }
 /** Per-call options of `identify` and `traits`: the send options plus the trait operators. */
 export interface IdentifyOptions extends SendOptions, TraitOps {}
+/** Whom an event was for when not the person themselves (`context.recipient`). */
+export type Recipient =
+  | "partner"
+  | "children"
+  | "parents"
+  | "friends"
+  | "colleagues"
+  | "pets"
+  | "clients";
+
+/** How a wearer relates to the person; `self` is the person, every other value is someone else. */
+export type WearerRelation = "self" | "child" | "partner" | "parent" | "friend" | "pet" | "other";
+
+/** A named sub-profile of the person with its own sizes (PF-20). */
+export interface Wearer {
+  id: string;
+  label: string;
+  relation: WearerRelation;
+  /** Aspect key -> sizes, e.g. `{ "footwear.size_kids": ["3Y"] }`. */
+  sizes?: Record<string, string[]>;
+  /** 7 to 730; default 120 for a child, 365 otherwise. */
+  halfLifeDays?: number;
+  /** Set by the server when the sizes last changed. */
+  updatedAt?: string;
+  /** 0.5^(age/halfLifeDays) since `updatedAt`. */
+  confidence?: number;
+  /** True when `confidence` is below 0.25. */
+  stale?: boolean;
+}
+
+/** What `wearers.set` takes. */
+export type WearerInput = Pick<Wearer, "label" | "relation" | "sizes" | "halfLifeDays">;
+
 /** Per-call options of `track`. */
 export interface TrackOptions extends SendOptions {
+  /** The capacity the person acted in (`context.role`): seller, buyer, staff. Overrides `setRole` and the `role` option. */
+  role?: string;
+  /** false: the event is about someone else; it builds no size or body interest for the person (PF-19). */
+  forSelf?: boolean;
+  /** Whom it was for (`context.recipient`). */
+  recipient?: Recipient;
+  /** The id of one of the person's wearers (`context.wearer`): the event builds that wearer's sizes. */
+  wearer?: string;
   /**
    * The group (store, team, account) this event is about, 1-256 characters; overrides the
    * `groupId` option. It is a label: it does not add the person to the group.
@@ -356,6 +421,8 @@ export interface Options {
    * none, rolls none and sends the id as `context.sessionId`.
    */
   sessionId?: () => string;
+  /** The capacity this person acts in on every event (`context.role`); change it with `setRole`. */
+  role?: string;
   /**
    * What the host app's native constants module says about the app and the device (EV-21), read
    * from `Platform`, a package-info module or the Expo constants. Every member is optional; what
@@ -447,6 +514,10 @@ export interface WireEvent {
     screen?: { name: string };
     campaign?: { source?: string; medium?: string; name?: string; term?: string; content?: string };
     network?: { type: NetworkType };
+    role?: string;
+    forSelf?: boolean;
+    recipient?: Recipient;
+    wearer?: string;
   };
   /** The group the event is about (`track` option or the `groupId` option). */
   groupId?: string;
@@ -690,6 +761,8 @@ export interface RecommendRequest {
     [attr: string]: unknown;
   }>;
   seenIds?: string[];
+  /** Rank for one of the person's wearers (PF-20): its sizes stand in for the person's own. */
+  wearer?: string;
   /** Sent as-is: see docs/recommendations.md section 6 (`knownOnly` drops ids the catalog does not hold). */
   filters?: Record<string, unknown>;
   rules?: Record<string, unknown>;
@@ -765,6 +838,9 @@ export interface Recommendations {
   searchId?: string;
   /** Query and re-rank modes: candidates kept after the filters, before `offset` and `limit`. */
   total?: number;
+  /** The wearer the ranking used (PF-20) and how fresh its sizes are, 0..1. */
+  wearer?: string;
+  wearerConfidence?: number;
   items: RecItem[];
   /** Candidates the edge left out, and why (re-rank mode). */
   removed?: RemovedItem[];
@@ -1145,6 +1221,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   #env: string | undefined;
   #exposed = new Set<string>();
   #groupId: string | undefined;
+  #role: string | undefined;
   #cfg: RemoteConfig = {};
   #timer: ReturnType<typeof setTimeout> | undefined;
   /** Consecutive failed sends of any kind: sets the backoff delay. */
@@ -1611,6 +1688,11 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     return this.#cfg;
   }
 
+  /** Sets (no argument: clears) the role sent as `context.role` on later events. */
+  setRole(role?: string): void {
+    this.#role = role || undefined;
+  }
+
   async reset(): Promise<void> {
     // CS-79: the old anonymous id's visitor tokens stop working. Fire and forget: reset never waits
     // on the network, and the token expires on its own if this call is lost.
@@ -1626,6 +1708,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     this.#visitorToken = undefined;
     this.#accountId = undefined;
     this.#groupId = undefined;
+    this.#role = undefined;
     this.#anon = uuidv7();
     this.#writeToken = undefined;
     this.#mem = [];
@@ -2090,6 +2173,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     if (j.variant) out.variant = j.variant;
     if (j.fallback) out.fallback = j.fallback;
     if (typeof j.personalized === "boolean") out.personalized = j.personalized;
+    if (j.wearer) out.wearer = j.wearer;
+    if (typeof j.wearerConfidence === "number") out.wearerConfidence = j.wearerConfidence;
     if (j.removed) out.removed = j.removed;
     if (j.scope) out.scope = j.scope;
     if (j.sessionApplied !== undefined) out.sessionApplied = j.sessionApplied;
@@ -2171,7 +2256,9 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
 
   /**
    * The user's profile document (GET /v1/profiles/{subject}); only granted purposes, never
-   * identifiers. Null without personalization consent.
+   * identifiers. Null without personalization consent. `afterEvent` (an event id) makes the read wait
+   * up to `waitMs` (0..2000, default 500) until that event is processed, so a screen can show what
+   * the user just did; the answer carries `consistent` (PF-7).
    */
   async profile(
     o: {
@@ -2182,6 +2269,9 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       scope?: "merged" | "property";
       /** Edge deadline in ms (20..3000): past it the answer is `{known: false, fallback: "deadline"}`. */
       timeoutMs?: number;
+      /** Wait up to waitMs (0..2000, default 500) until this event is processed (PF-7). */
+      afterEvent?: string;
+      waitMs?: number;
     } = {},
   ): Promise<(Profile & ReadMeta) | null> {
     checkTimeoutMs(o.timeoutMs);
@@ -2193,6 +2283,14 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     if (o.keys?.length) q.push(`keys=${encodeURIComponent(o.keys.join(","))}`);
     if (o.explain) q.push("explain=1");
     if (o.scope) q.push(`scope=${o.scope}`);
+    if (o.afterEvent) {
+      q.push(`afterEvent=${encodeURIComponent(o.afterEvent)}`);
+      if (o.waitMs !== undefined) {
+        if (!Number.isInteger(o.waitMs) || o.waitMs < 0 || o.waitMs > 2000)
+          throw new RangeError("profile: waitMs is an integer 0..2000");
+        q.push(`waitMs=${o.waitMs}`);
+      }
+    }
     const meta: ReadMeta = {};
     const path = `/v1/profiles/${encodeURIComponent(this.subjectId())}?${q.join("&")}`;
     const doc = (await this.#get(path + timeoutQuery(o.timeoutMs), o.timeoutMs, meta)) as Profile;
@@ -2215,7 +2313,84 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
      */
     clear: (o: { source?: string } = {}): Promise<PreferencesCleared | null> =>
       this.#prefs<PreferencesCleared>("DELETE", undefined, o.source ? `&source=${encodeURIComponent(o.source)}` : ""),
+    /**
+     * Adds entries to a list preference without sending the whole list (PF-73). An entry may carry
+     * its own `weight`, `expiresAt` and `note`; `ttlDays` is how long a `hidden_items` entry
+     * without `expiresAt` lasts (default 90). A list past its cap loses its oldest entries and the
+     * answer's `warnings` says so.
+     */
+    add: (
+      key: string,
+      entries: PreferenceEntry | PreferenceEntry[],
+      o: { ttlDays?: number } = {},
+    ) =>
+      this.#prefs("PATCH", {
+        add: {
+          [key]: (Array.isArray(entries) ? entries : [entries]).map((e) =>
+            typeof e === "string"
+              ? e
+              : {
+                  ...e,
+                  ...(e.expiresAt instanceof Date ? { expiresAt: e.expiresAt.toISOString() } : {}),
+                  ...(e.addedAt instanceof Date ? { addedAt: e.addedAt.toISOString() } : {}),
+                },
+          ),
+        },
+        ...(o.ttlDays ? { ttlDays: o.ttlDays } : {}),
+      }) as Promise<PreferenceWrite | null>,
+    /** Removes values from a list preference. */
+    remove: (key: string, values: string | string[]) =>
+      this.#prefs("PATCH", {
+        remove: { [key]: Array.isArray(values) ? values : [values] },
+      }) as Promise<PreferenceWrite | null>,
+    /** Hides items: recommendations never show them to this user (`hidden_items`). */
+    hide: (ids: string | string[], o: { ttlDays?: number } = {}) =>
+      this.preferences.add("hidden_items", ids, o),
+    /** A page of the hide list, newest first; `cursor` is the previous page's `nextCursor`. */
+    hiddenItems: (o: { cursor?: string; limit?: number } = {}) =>
+      this.#prefs(
+        "GET",
+        undefined,
+        (o.cursor ? `&cursor=${encodeURIComponent(o.cursor)}` : "") +
+          (o.limit ? `&limit=${o.limit}` : ""),
+        "/hidden-items",
+      ) as Promise<HiddenItemsPage | null>,
   };
+
+  /**
+   * The person's wearers (PF-20): named sub-profiles with their own sizes. Like preferences they
+   * need only analytics consent (a stable id). `list` is [] and `set`/`remove` resolve null before
+   * consent.
+   */
+  readonly wearers = {
+    list: async (): Promise<Wearer[]> =>
+      (((await this.#wearer("GET")) as { wearers?: Wearer[] } | null)?.wearers ?? []),
+    set: (id: string, wearer: WearerInput) => this.#wearer("PUT", id, wearer),
+    remove: (id: string) => this.#wearer("DELETE", id),
+  };
+
+  async #wearer(
+    method: string,
+    id?: string,
+    body?: WearerInput,
+  ): Promise<Record<string, unknown> | null> {
+    if (this.#status !== "granted") return null;
+    const path =
+      ROUTES.profileWearers.replace("{subject}", encodeURIComponent(this.subjectId())) +
+      (id ? `/${encodeURIComponent(id)}` : "");
+    const res = await this.#fetch(
+      `${this.#base()}${path}?k=${encodeURIComponent(this.#o.propertyKey)}`,
+      body
+        ? {
+            method,
+            headers: { "content-type": "application/json", ...this.#visitorHeaders() },
+            body: JSON.stringify(body),
+          }
+        : { method, headers: this.#visitorHeaders() },
+    );
+    if (!res.ok) throw new Error(`wearers: status ${res.status}`);
+    return (await res.json()) as Record<string, unknown>;
+  }
 
   /**
    * Native in-app channel: journey messages sent to "in_app" wait here for the app to show them.
@@ -2280,9 +2455,14 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     return ROUTES.messages.replace("{subject}", encodeURIComponent(this.subjectId()));
   }
 
-  async #prefs<T = Preferences>(method: string, body?: unknown, query = ""): Promise<T | null> {
+  async #prefs<T = Preferences>(
+    method: string,
+    body?: unknown,
+    query = "",
+    suffix = "",
+  ): Promise<T | null> {
     if (this.#status !== "granted") return null;
-    const path = `/v1/profiles/${encodeURIComponent(this.subjectId())}/preferences`;
+    const path = `/v1/profiles/${encodeURIComponent(this.subjectId())}/preferences${suffix}`;
     const res = await this.#fetch(
       `${this.#base()}${path}?k=${encodeURIComponent(this.#o.propertyKey)}${query}`,
       body
@@ -2592,6 +2772,11 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       if (!("$session_id" in attributes)) extra.$session_id = context.sessionId;
       if (this.#screen) context.screen = { name: this.#screen };
       if (this.#campaign) context.campaign = this.#campaign;
+      const role = to?.role ?? this.#role ?? this.#o.role;
+      if (role) context.role = role;
+      if (to?.forSelf !== undefined) context.forSelf = to.forSelf;
+      if (to?.recipient) context.recipient = to.recipient;
+      if (to?.wearer) context.wearer = to.wearer;
       if (this.#groupId !== undefined && !("$group_id" in attributes))
         extra.$group_id = this.#groupId;
     }
