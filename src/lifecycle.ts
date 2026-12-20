@@ -1,6 +1,6 @@
 // React Native glue with no import of "react-native": pass AppState and Linking in, so the
 // package stays zero-dependency and works under Expo, bare RN and tests alike.
-import type { Attrs } from "./index.js";
+import type { Attrs, ConsentStatus, FlushOptions, Purpose } from "./index.js";
 
 /** What the glue needs from a client; every `Bivrotha<E>` fits. */
 export interface ClientLike {
@@ -9,7 +9,7 @@ export interface ClientLike {
   // `opts` (TrackOptions) is open so a typed client, whose track takes the event map, fits
   track(name: string, attrs?: Attrs, opts?: unknown): Promise<void>;
   screen(name: string, attrs?: Attrs): Promise<void>;
-  flush(): Promise<unknown>;
+  flush(o?: FlushOptions): Promise<unknown>;
   resume(): Promise<void>;
   setOnline(online: boolean): void;
   /** Sent on events as `context.network.type`. */
@@ -255,6 +255,13 @@ export function attachLifecycle(
     NetInfo?: NetInfoLike;
     /** Redeems the `bv_h` token of every link that opens the app (initial and later). */
     handoff?: LinkRedeemer;
+    /**
+     * Called when the app leaves the foreground, before the flush; returns the function to call
+     * when the flush is over. Wire it to the OS's "finish this work" call (iOS
+     * `beginBackgroundTask`, an Android foreground-service or wake-lock window) so the send is
+     * not cut off when the app is suspended.
+     */
+    beginBackgroundTask?: () => () => void;
   },
 ): () => void {
   let last = rn.AppState.currentState ?? "active";
@@ -272,9 +279,22 @@ export function attachLifecycle(
           client.resume(),
         );
       else if (next !== "active" && last === "active") {
-        void when(client, "lifecycle", () => client.track("app_backgrounded")).then(() =>
-          client.flush(),
-        );
+        let end: (() => void) | undefined;
+        try {
+          end = rn.beginBackgroundTask?.();
+        } catch {
+          // a failing hook never stops the flush
+        }
+        void when(client, "lifecycle", () => client.track("app_backgrounded"))
+          .then(() => client.flush())
+          .catch(() => {})
+          .finally(() => {
+            try {
+              end?.();
+            } catch {
+              // nothing to do: the OS ends the task by itself
+            }
+          });
       }
       last = next;
     }),
@@ -353,4 +373,98 @@ export function segmentScreenTracker(client: ClientLike): (segments: readonly st
     prev = name;
     void client.screen(name);
   };
+}
+
+/**
+ * @since unreleased
+ *
+ * Screen tracking for a file-based router without importing it: call the returned function with the
+ * router's `pathname` (and its `segments`, when it has them) on every change. Emits
+ * `client.screen(name, { path })` once per change: `name` is the route pattern (`segments` joined
+ * with "/", for example `(tabs)/listing/[id]`, so ids do not make one screen per item), else the
+ * pathname; `path` is the pathname without query or fragment.
+ */
+export function routeTracker(
+  client: ClientLike,
+): (pathname: string, segments?: readonly string[]) => void {
+  let prev: string | undefined;
+  return (pathname, segments) => {
+    const path = pathname.split(/[?#]/, 1)[0] ?? "";
+    const name = segments?.length ? segments.join("/") : path;
+    // the key holds the path too: /listing/42 -> /listing/43 is a new view of the same pattern
+    const key = `${name}\u0000${path}`;
+    if (!name || key === prev) return;
+    prev = key;
+    void client.screen(name, { path });
+  };
+}
+
+/**
+ * What `backgroundFlush` needs from a client; every `Bivrotha<E>` fits.
+ * @since unreleased
+ */
+export interface BackgroundClientLike {
+  /** Events the edge has accepted since the client was created. */
+  readonly accepted: number;
+  setConsent(purposes: readonly Purpose[]): Promise<void>;
+  flush(o?: FlushOptions): Promise<{ sent: number; pending: number }>;
+}
+
+/** @since unreleased */
+export interface BackgroundFlushResult {
+  /** Events the edge accepted during this run. */
+  sent: number;
+  /** Events still queued on the device (a task reports no data / retry to the OS from this). */
+  pending: number;
+  /** What the app's consent source said: nothing was sent unless `granted`. */
+  consent: "granted" | "not_granted";
+}
+
+/**
+ * Flushes the queue from an OS background task (iOS background fetch / processing, an Android
+ * headless task, any scheduler that starts the JS runtime without the UI). The task builds the
+ * client on the same storage as the app and calls this with the app's own consent source: the
+ * answer is applied first (`client.setConsent`), so a withdrawal since the events were queued
+ * purges the stored queue and sends one `consent.revoke` notice instead of the events. The send
+ * runs once (no retry is scheduled) and stops waiting after `timeoutMs` (default 20000, under the
+ * usual 30 s budget of a task); what did not leave stays queued for the next foreground flush.
+ * `consent` is required: without it there would be a path that sends on stale consent.
+ * @since unreleased
+ */
+export async function backgroundFlush(
+  client: BackgroundClientLike,
+  o: {
+    consent: () => Promise<readonly Purpose[] | ConsentStatus>;
+    timeoutMs?: number;
+  },
+): Promise<BackgroundFlushResult> {
+  if (typeof o?.consent !== "function")
+    throw new TypeError("backgroundFlush: `consent` (the app's own consent source) is required");
+  const timeoutMs = o.timeoutMs ?? 20_000;
+  const before = client.accepted;
+  const answer = await o.consent();
+  // a status is the older spelling of a purpose list: "granted" is analytics, anything else none
+  const purposes: readonly Purpose[] =
+    typeof answer === "string" ? (answer === "granted" ? ["analytics"] : []) : answer;
+  const granted = purposes.includes("analytics");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), timeoutMs);
+  });
+  const run = (async () => {
+    await client.setConsent(purposes);
+    return client.flush({ once: true, timeoutMs });
+  })();
+  run.catch(() => {});
+  let done: Awaited<typeof run> | null;
+  try {
+    done = await Promise.race([run, expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+  // out of time: the send goes on in the background; report what is on the device now
+  const r = done ?? (await client.flush({ once: true, timeoutMs: 1 }));
+  // counted from before the consent was applied: granting it sends the queue itself
+  const sent = client.accepted - before;
+  return { sent, pending: r.pending, consent: granted ? "granted" : "not_granted" };
 }

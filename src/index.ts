@@ -1302,6 +1302,22 @@ const RECOMMEND_TIMEOUT_MS = 300;
 /** `provenance.sdk` of every event this SDK builds. */
 const SDK_NAME = "bivrotha-react-native";
 const DEFAULT_ENDPOINT = "https://edge.bivrotha.com";
+/**
+ * What `flush` takes.
+ * @since unreleased
+ */
+export interface FlushOptions {
+  /**
+   * A failed send schedules no retry: for a run that must end (an OS background task).
+   * @since unreleased
+   */
+  once?: boolean;
+  /**
+   * Stop waiting after this many ms; the send itself goes on and what did not leave stays queued.
+   * @since unreleased
+   */
+  timeoutMs?: number;
+}
 /** A region of the generated REGIONS table (sdk/surface.json "regions"). */
 export type Region = keyof typeof REGIONS;
 const CKEY = "bvr_cfg";
@@ -1309,6 +1325,8 @@ const AKEY = "bvr_aid";
 /** The first anonymous id this install saw (AJ-68): never overwritten by identify. */
 const FKEY = "bvr_fid";
 const PKEY = "bvr_pz";
+/** The session `{ id, at }` (DX-48): written only while consent is granted, so a restart inside the timeout keeps it. */
+const SKEY = "bvr_sid";
 const ACKEY = "bvr_acc";
 /**
  * How often the flag usage counters are sent at most (AJ-75).
@@ -1666,6 +1684,10 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
   #online = true;
   #destroyed = false;
   #session = { id: "", at: 0 };
+  /** `session.at` as last written to storage: the write is repeated once a minute, not on every event. */
+  #sessionSaved = 0;
+  /** A `flush({ once })` is running: a failed send schedules no retry. */
+  #once = false;
   #networkType: NetworkType | undefined;
   #campaign: NonNullable<WireEvent["context"]["campaign"]> | undefined;
   /** Applies `Options.consent` (storage reads); every call that needs the consent state awaits it. */
@@ -1771,6 +1793,11 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
   /** Resolves once the consent state given in the options has been applied (at once without it). */
   ready(): Promise<void> {
     return this.#init;
+  }
+
+  /** Events the edge has accepted since this client was created (`flush()` reports the difference). */
+  get accepted(): number {
+    return this.#sent;
   }
 
   /** Events dropped at flush because they were older than the edge accepts. */
@@ -1993,6 +2020,16 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
     const was = this.#status;
     const held = this.consentState();
     this.#status = s;
+    // A denial on a client that has not seen the grant (a background task builds a new client on
+    // the stored queue) still purges what this install stored, under the id it stored it for.
+    let wasStored = false;
+    if (s === "denied" && was !== "granted") {
+      const saved = await this.#o.storage.getItem(AKEY);
+      if (saved) {
+        this.#anon = saved;
+        wasStored = true;
+      }
+    }
     if (answer) {
       for (const p of ["advertising", "measurement", "personalization"] as const) {
         const v = answer[p];
@@ -2006,14 +2043,18 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
       const saved = await this.#o.storage.getItem(AKEY);
       if (saved) this.#anon = saved;
       else await this.#o.storage.setItem(AKEY, this.#anon);
+      await this.#restoreSession();
       this.#fid = (await this.#o.storage.getItem(FKEY)) ?? undefined;
       if (!this.#fid) {
         this.#fid = this.#anon;
         await this.#o.storage.setItem(FKEY, this.#fid);
       }
       const stored = storedExtras(await this.#o.storage.getItem(PKEY));
-      this.#personalization ||= stored.personalization;
-      this.#recs ||= stored.recommendations;
+      // a purpose list given with this grant is the whole answer: what was stored does not widen it
+      if (answer?.personalization === undefined) {
+        this.#personalization ||= stored.personalization;
+        this.#recs ||= stored.recommendations;
+      }
       // The last known config first, so the kill switch and redaction hold offline and on a cold
       // start; then the current one (a failure is reported and the cached rules stay).
       try {
@@ -2034,8 +2075,10 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
       this.#mem = [];
       await this.#serial(() => this.#queue.push(pending, this.#o.maxQueue ?? 500));
       await this.#flush(); // the answer goes first (drain), so the first batch is not dropped
-    } else if (s !== "granted" && was === "granted") {
+    } else if (s !== "granted" && (was === "granted" || wasStored)) {
       this.#mem = [];
+      this.#session = { id: "", at: 0 };
+      await this.#o.storage.removeItem(SKEY);
       this.#accounts = []; // the list of accounts on this device goes with the stored one
       this.#personalization = false;
       this.#recs = false;
@@ -2521,6 +2564,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
     this.#flags = undefined;
     this.#exposed.clear();
     this.#session = { id: "", at: 0 };
+    this.#sessionSaved = 0;
     this.#campaign = undefined;
     this.#disarm();
     this.#attempt = 0;
@@ -2541,6 +2585,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
     await this.#o.storage.removeItem(AKEY);
     await this.#o.storage.removeItem(FKEY);
     await this.#o.storage.removeItem(PKEY);
+    await this.#o.storage.removeItem(SKEY);
   }
 
   /**
@@ -2609,6 +2654,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
 
   /** Next attempt after exponential backoff with full jitter; `atLeast` is the Retry-After. */
   #backoff(atLeast = 0): void {
+    if (this.#once) return;
     this.#attempt++;
     const grown = this.#retry.baseDelayMs * 2 ** (this.#attempt - 1);
     this.#schedule(Math.max(atLeast, Math.random() * Math.min(this.#retry.maxDelayMs, grown)));
@@ -2620,10 +2666,36 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
    * (setOnline(false)). An answer whose body says `retryable` (else a 408, 429 or 5xx) is retried with
    * backoff, at least `retryAfter` seconds later; see `retry`.
    */
-  async flush(): Promise<{ sent: number; pending: number }> {
+  async flush(o?: FlushOptions): Promise<{ sent: number; pending: number }> {
     await this.#init;
     const before = this.#sent;
-    await this.#flush();
+    if (o?.once) this.#once = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const run = this.#flush();
+    if (o?.timeoutMs !== undefined) {
+      const expired = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, o.timeoutMs);
+      });
+      run.catch(() => {});
+      try {
+        await Promise.race([run, expired]);
+      } finally {
+        clearTimeout(timer);
+      }
+    } else await run;
+    if (o?.once) {
+      // a send still in flight finishes without scheduling a retry; the next flush starts clean
+      this.#disarm();
+      this.#attempt = 0;
+      const open = this.#flushing;
+      if (open) {
+        void open
+          .catch(() => {})
+          .finally(() => {
+            this.#once = false;
+          });
+      } else this.#once = false;
+    }
     // `sent`: events the edge accepted during this call; `pending`: events still queued on the device
     return { sent: this.#sent - before, pending: await this.#serial(() => this.#queue.size()) };
   }
@@ -2652,8 +2724,11 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
       // rest, and count these once the batch leaves the queue (a failed send keeps it, and they
       // would be counted again).
       const now = this.#o.now?.() ?? Date.now();
-      const fresh = batch.events.filter((e) => now - Date.parse(e.occurredAt) <= this.#maxAgeMs);
-      const stale = batch.events.length - fresh.length;
+      const aged = batch.events.filter((e) => now - Date.parse(e.occurredAt) <= this.#maxAgeMs);
+      const stale = batch.events.length - aged.length;
+      // an event queued under a purpose that has been withdrawn since is never sent (DX-50)
+      const live = wirePurposes(this.consentState());
+      const fresh = aged.filter((e) => (e.purposes ?? []).every((p) => live.includes(p)));
       const done = async (): Promise<void> => {
         await this.#serial(() => this.#queue.drop(batch));
         this.#droppedExpired += stale;
@@ -3804,16 +3879,51 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
    */
   #sessionId(now: number): string {
     if (this.#o.sessionId) return this.#o.sessionId();
-    const timeout = this.#cfg.sessionTimeoutSeconds
-      ? this.#cfg.sessionTimeoutSeconds * 1000
-      : (this.#o.sessionTimeoutMs ?? 30 * 60_000);
-    if (now - this.#session.at > timeout) {
+    if (now - this.#session.at > this.#sessionTimeout()) {
       // a link opened at launch sets the campaign before the first session exists: keep it for that one
       if (this.#session.id) this.#campaign = undefined;
       this.#session = { id: uuidv7(now), at: now };
+      this.#sessionSaved = 0;
     }
     this.#session.at = now;
+    if (this.#status === "granted" && now - this.#sessionSaved >= 60_000) {
+      this.#sessionSaved = now;
+      this.#o.storage.setItem(SKEY, JSON.stringify(this.#session)).catch(() => {});
+    }
     return this.#session.id;
+  }
+
+  #sessionTimeout(): number {
+    return this.#cfg.sessionTimeoutSeconds
+      ? this.#cfg.sessionTimeoutSeconds * 1000
+      : (this.#o.sessionTimeoutMs ?? 30 * 60_000);
+  }
+
+  /** On grant: the stored session carries on when its last event is within the timeout. */
+  async #restoreSession(): Promise<void> {
+    if (this.#o.sessionId || this.#session.id) return;
+    try {
+      const raw = await this.#o.storage.getItem(SKEY);
+      const v = raw ? (JSON.parse(raw) as { id?: unknown; at?: unknown }) : undefined;
+      const now = this.#o.now?.() ?? Date.now();
+      if (
+        v &&
+        typeof v.id === "string" &&
+        typeof v.at === "number" &&
+        v.at <= now &&
+        now - v.at < this.#sessionTimeout()
+      ) {
+        this.#session = { id: v.id, at: v.at };
+        this.#sessionSaved = v.at;
+      }
+    } catch {
+      // corrupt: a new session starts
+    }
+  }
+
+  /** The id the next event carries: the host app's own, else the current session's (empty before the first event). */
+  sessionId(): string {
+    return this.#o.sessionId ? this.#o.sessionId() : this.#session.id;
   }
 
   /** The connection type events carry as `context.network.type` (NetInfo's `type`, mapped). */
@@ -3849,7 +3959,9 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
     // context is a closed proto message on the edge: unknown keys reject the whole event
     const context: WireEvent["context"] = {};
     if (this.#o.locale) context.locale = this.#o.locale;
-    const tz = Intl.DateTimeFormat?.().resolvedOptions?.().timeZone;
+    // a runtime without Intl (some Hermes builds) just sends no timezone
+    let tz: string | undefined;
+    if (typeof Intl !== "undefined") tz = Intl.DateTimeFormat?.().resolvedOptions?.().timeZone;
     if (tz) context.timezone = tz;
     Object.assign(context, hostContext(this.#o.host));
     if (to?.surface) context.surface = to.surface;
@@ -3953,13 +4065,23 @@ export { createFirstPartyHandoff, FIRST_PARTY_PARAM } from "./first-party.js";
 export type { AppAttestation, AppAttestor } from "./app-token.js";
 export type { UseRecommendations } from "./hooks.js";
 export { RecommendationFeed, useRecommendations } from "./hooks.js";
-export type { AppStateLike, ClientLike, LinkingLike, LinkRedeemer, NetInfoLike } from "./lifecycle.js";
+export type {
+  AppStateLike,
+  BackgroundClientLike,
+  BackgroundFlushResult,
+  ClientLike,
+  LinkingLike,
+  LinkRedeemer,
+  NetInfoLike,
+} from "./lifecycle.js";
 export {
   attachLifecycle,
   attributionFromUrl,
+  backgroundFlush,
   pushOpened,
   pushReceived,
   routeTemplate,
+  routeTracker,
   screenTracker,
   segmentScreenTracker,
   setPushToken,

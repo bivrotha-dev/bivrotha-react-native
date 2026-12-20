@@ -6,6 +6,7 @@ import {
   type AppStateLike,
   attachLifecycle,
   attributionFromUrl,
+  backgroundFlush,
   Bivrotha,
   BivrothaError,
   bucket,
@@ -17,6 +18,7 @@ import {
   type RemoteConfig,
   redact,
   rejectReason,
+  routeTracker,
   type SdkError,
   type Storage,
   sqliteStorage,
@@ -209,6 +211,7 @@ type Step = {
   times?: number;
   ms?: number;
   actor?: Actor;
+  consent?: string[];
 };
 type RuleVector = {
   name: string;
@@ -234,6 +237,8 @@ const shared = whole.mobile as unknown as {
       storageEmpty?: boolean;
       queueEmpty?: boolean;
       errors?: string[];
+      /** Groups of event names: one `context.sessionId` inside a group, a different one per group. */
+      sessions?: string[][];
       actors?: Record<string, Actor | null>;
       /** Every batch carries a batch-level `sentAt` (RFC 3339). */
       batchSentAt?: boolean;
@@ -264,7 +269,7 @@ function longForm(body: Wire): Record<string, unknown>[] {
 }
 
 /** What this runner can do; a case that `requires` anything else is skipped. */
-const ABILITIES = ["timer", "actor"];
+const ABILITIES = ["timer", "actor", "session", "background-flush"];
 const runnable = shared.cases.filter((c) => (c.requires ?? []).every((r) => ABILITIES.includes(r)));
 
 it("runs every shared mobile case, the timer cases included", () => {
@@ -306,6 +311,9 @@ it.each(runnable)("conformance: $name", async ({ steps, expect: want }) => {
     else if (st.do === "flush") await c.flush();
     else if (st.do === "consent") await c.setConsent(st.state as "granted" | "denied");
     else if (st.do === "net") net = st.state as string;
+    else if (st.do === "reset") await c.reset();
+    else if (st.do === "backgroundFlush")
+      await backgroundFlush(c, { consent: async () => (st.consent ?? []) as never });
     else if (st.do === "restart") {
       c.destroy();
       c = mk();
@@ -327,6 +335,19 @@ it.each(runnable)("conformance: $name", async ({ steps, expect: want }) => {
     expect(chunkKeys(s.m)).toEqual([]);
   }
   if (want.errors) expect(errors).toEqual(want.errors);
+  if (want.sessions) {
+    const all = sent.flatMap((x) => x.events);
+    const idOf = (name: string) =>
+      (all.find((e) => e.eventName === name)?.context as { sessionId?: string } | undefined)
+        ?.sessionId;
+    const ids = want.sessions.map((names) => {
+      const own = new Set(names.map(idOf));
+      expect(own.size).toBe(1);
+      expect([...own][0]).toMatch(/^[0-9a-f-]{36}$/);
+      return [...own][0];
+    });
+    expect(new Set(ids).size).toBe(ids.length);
+  }
   for (const [name, actor] of Object.entries(want.actors ?? {}))
     expect(sent.flatMap((x) => x.events).find((e) => e.eventName === name)?.actor ?? null).toEqual(
       actor,
@@ -1834,4 +1855,220 @@ it.each(
   await cl.flush();
   expect(e.got.length).toBeGreaterThan(0);
   for (const g of e.got) expect(new URL(g.url).host).toBe(c.host);
+});
+
+describe("routeTracker (DX-48)", () => {
+  const log = () => {
+    const seen: [string, Attrs | undefined][] = [];
+    const client = {
+      screen: async (n: string, a?: Attrs) => void seen.push([n, a]),
+    } as unknown as Parameters<typeof routeTracker>[0];
+    return { seen, track: routeTracker(client) };
+  };
+  type Attrs = Record<string, unknown>;
+
+  it("names the screen by route pattern, with the path and without query or fragment", () => {
+    const { seen, track } = log();
+    track("/listing/42?ref=a#top", ["(tabs)", "listing", "[id]"]);
+    track("/listing/43", ["(tabs)", "listing", "[id]"]);
+    expect(seen).toEqual([
+      ["(tabs)/listing/[id]", { path: "/listing/42" }],
+      ["(tabs)/listing/[id]", { path: "/listing/43" }],
+    ]);
+  });
+
+  it("emits once per change and falls back to the pathname without segments", () => {
+    const { seen, track } = log();
+    track("/about");
+    track("/about?x=1");
+    track("/about");
+    track("/");
+    expect(seen).toEqual([
+      ["/about", { path: "/about" }],
+      ["/", { path: "/" }],
+    ]);
+  });
+});
+
+describe("sessions persist while consent is granted (DX-48)", () => {
+  const edgeOk = (): typeof fetch => async (u) =>
+    new Response("{}", { status: String(u).includes("/v1/consent/self") ? 202 : 200 });
+  const make = (s: Storage, now: () => number, extra = {}) =>
+    new Bivrotha({
+      propertyKey: "pk",
+      storage: s,
+      fetch: edgeOk(),
+      remoteConfig: false,
+      logger: quiet,
+      now,
+      ...extra,
+    });
+
+  it("sessionId() is the id events carry, stored under bvr_sid only after consent", async () => {
+    const s = mem();
+    let now = 1_700_000_000_000;
+    const c = make(s, () => now);
+    await c.track("before");
+    expect(s.m.has("bvr_sid")).toBe(false);
+    await c.setConsent(["analytics"]);
+    await c.track("a");
+    const id = c.sessionId();
+    expect(id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(JSON.parse(s.m.get("bvr_sid") as string)).toEqual({ id, at: now });
+    now += 1000;
+    await c.track("b");
+    expect(c.sessionId()).toBe(id);
+    c.destroy();
+  });
+
+  it("a restart inside the timeout keeps the session, one after it starts a new one", async () => {
+    const s = mem();
+    let now = 1_700_000_000_000;
+    const a = make(s, () => now);
+    await a.setConsent(["analytics"]);
+    await a.track("a");
+    const id = a.sessionId();
+    a.destroy();
+    now += 29 * 60_000;
+    const b = make(s, () => now);
+    await b.setConsent(["analytics"]);
+    await b.track("b");
+    expect(b.sessionId()).toBe(id);
+    b.destroy();
+    now += 31 * 60_000;
+    const c = make(s, () => now);
+    await c.setConsent(["analytics"]);
+    await c.track("c");
+    expect(c.sessionId()).not.toBe(id);
+    c.destroy();
+  });
+
+  it("reset() and a withdrawal remove the stored session", async () => {
+    const s = mem();
+    const c = make(s, () => 1_700_000_000_000);
+    await c.setConsent(["analytics"]);
+    await c.track("a");
+    expect(s.m.has("bvr_sid")).toBe(true);
+    await c.setConsent([]);
+    expect(s.m.has("bvr_sid")).toBe(false);
+    await c.setConsent(["analytics"]);
+    await c.track("b");
+    expect(s.m.has("bvr_sid")).toBe(true);
+    await c.reset();
+    expect(s.m.has("bvr_sid")).toBe(false);
+    c.destroy();
+  });
+});
+
+describe("backgroundFlush (DX-50)", () => {
+  type Sent = { url: string; events: WireEvent[] };
+  /** A fake edge: `net` decides the batch answer; the consent write is always accepted. */
+  const edgeFor = (mode: { net: "ok" | "offline" | "hang" }) => {
+    const sent: Sent[] = [];
+    const f: typeof fetch = async (u, init) => {
+      const url = String(u);
+      if (url.includes("/v1/consent/self")) return new Response("{}", { status: 202 });
+      if (mode.net === "offline") throw new Error("offline");
+      if (mode.net === "hang") return new Promise<Response>(() => {});
+      sent.push({ url, events: (JSON.parse(String(init?.body)) as { events: WireEvent[] }).events });
+      return new Response("{}", { status: 200 });
+    };
+    return { sent, f };
+  };
+  const build = (s: Storage, f: typeof fetch, extra = {}) =>
+    new Bivrotha({
+      propertyKey: "pk",
+      storage: s,
+      fetch: f,
+      remoteConfig: false,
+      logger: quiet,
+      flushIntervalMs: 0,
+      ...extra,
+    });
+  /** The app ran, queued offline and was swiped away: what is left is on storage. */
+  async function queuedOffline(s: Storage, names: string[]) {
+    const e = edgeFor({ net: "offline" });
+    const app = build(s, e.f);
+    await app.setConsent(["analytics"]);
+    for (const n of names) await app.track(n);
+    app.destroy();
+  }
+
+  it("sends the batch a closed app left, once", async () => {
+    const s = mem();
+    await queuedOffline(s, ["purchase_completed"]);
+    const e = edgeFor({ net: "ok" });
+    const r = await backgroundFlush(build(s, e.f), { consent: async () => ["analytics"] });
+    expect(r).toEqual({ sent: 1, pending: 0, consent: "granted" });
+    expect(e.sent.flatMap((x) => x.events.map((v) => v.eventName))).toEqual(["purchase_completed"]);
+  });
+
+  it("denied consent sends no event and leaves no bvr_* queue key", async () => {
+    const s = mem();
+    await queuedOffline(s, ["a", "b"]);
+    const e = edgeFor({ net: "ok" });
+    const bg = build(s, e.f, { recordConsent: false });
+    const r = await backgroundFlush(bg, { consent: async () => "denied" });
+    expect(r).toEqual({ sent: 0, pending: 0, consent: "not_granted" });
+    expect(e.sent.flatMap((x) => x.events.map((v) => v.eventName))).toEqual(["consent.revoke"]);
+    expect([...s.m.keys()].filter((k) => k.startsWith("bvr_"))).toEqual([]);
+  });
+
+  it("a purpose withdrawn since queueing is not sent", async () => {
+    const s = mem();
+    const offline = edgeFor({ net: "offline" });
+    const app = build(s, offline.f);
+    await app.setConsent(["analytics", "personalization"]);
+    await app.track("viewed");
+    app.destroy();
+    const e = edgeFor({ net: "ok" });
+    const r = await backgroundFlush(build(s, e.f), { consent: async () => ["analytics"] });
+    expect(r.sent).toBe(0);
+    expect(e.sent).toEqual([]);
+  });
+
+  it("a hanging send resolves at timeoutMs with the queue intact", async () => {
+    const s = mem();
+    await queuedOffline(s, ["a"]);
+    const e = edgeFor({ net: "hang" });
+    const r = await backgroundFlush(build(s, e.f), {
+      consent: async () => ["analytics"],
+      timeoutMs: 50,
+    });
+    expect(r.sent).toBe(0);
+    expect(r.pending).toBeGreaterThan(0);
+    expect(r.consent).toBe("granted");
+    expect([...s.m.keys()].some((k) => k.startsWith("bvr_q"))).toBe(true);
+  });
+
+  it("throws a TypeError without a consent source", async () => {
+    const e = edgeFor({ net: "ok" });
+    const c = build(mem(), e.f);
+    await expect(backgroundFlush(c, {} as never)).rejects.toThrow(TypeError);
+  });
+
+  it("attachLifecycle brackets the background flush with beginBackgroundTask", async () => {
+    const e = edgeFor({ net: "ok" });
+    const c = build(mem(), e.f);
+    await c.setConsent(["analytics"]);
+    const listeners: ((s: string) => void)[] = [];
+    const calls: string[] = [];
+    const off = attachLifecycle(c, {
+      AppState: {
+        currentState: "active",
+        addEventListener: (_t, fn) => {
+          listeners.push(fn);
+          return { remove() {} };
+        },
+      },
+      beginBackgroundTask: () => {
+        calls.push("begin");
+        return () => calls.push("end");
+      },
+    });
+    listeners[0]?.("background");
+    await vi.waitFor(() => expect(calls).toEqual(["begin", "end"]));
+    off();
+    c.destroy();
+  });
 });
