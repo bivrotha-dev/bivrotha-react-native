@@ -833,6 +833,11 @@ export interface RecommendRequest {
   /** Skip this many ranked items before `limit` (0 to 900); with `query`, `candidateIds` or `candidates`. */
   offset?: number;
   /**
+   * Whose interests from the profile the ranking reads (MK-6): `"buy"` (default, the person's
+   * taste), `"sell"` or `"source"`. What a seller lists never raises a buyer's brand affinity.
+   */
+  interestContext?: "buy" | "sell" | "source";
+  /**
    * Item-vector blend (MK-40; needs a declared vector space on the catalog). `vector` (0..1) is the
    * weight of vector similarity: `similar` scores `w * similarity + (1 - w) * catalog score`
    * (default 0.7), `for_you` adds `w * similarity` to the taste score (default 0.3). 0 ignores the
@@ -2389,13 +2394,18 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       /** Wait up to waitMs (0..2000, default 500) until this event is processed (PF-7). */
       afterEvent?: string;
       waitMs?: number;
+      /** Which interests to list: "buy" (default), "sell", "source" or "all". */
+      interestContext?: "buy" | "sell" | "source" | "all";
     } = {},
   ): Promise<(Profile & ReadMeta) | null> {
     checkTimeoutMs(o.timeoutMs);
     if (!this.#canPersonalize()) return null;
     if (o.scope !== undefined && o.scope !== "merged" && o.scope !== "property")
       throw new RangeError('profile: scope is "merged" or "property"');
+    if (o.interestContext !== undefined && !["buy", "sell", "source", "all"].includes(o.interestContext))
+      throw new RangeError('profile: interestContext is "buy", "sell", "source" or "all"');
     const q = [`k=${encodeURIComponent(this.#o.propertyKey)}`, "purpose=personalization"];
+    if (o.interestContext) q.push(`interestContext=${o.interestContext}`);
     if (o.include?.length) q.push(`include=${encodeURIComponent(o.include.join(","))}`);
     if (o.keys?.length) q.push(`keys=${encodeURIComponent(o.keys.join(","))}`);
     if (o.explain) q.push("explain=1");
