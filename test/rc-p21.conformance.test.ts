@@ -42,7 +42,7 @@ describe("shared conformance suite: recommendationPages", () => {
         endpoint: "https://e",
         remoteConfig: false,
       });
-      await bv.setConsent("granted");
+      await bv.setConsent(["analytics", "personalization"]); // the subject rides only with personalization
       const { subject: _s, ...opts } = c.call.body;
       const pages: Array<Record<string, unknown>> = [];
       for await (const p of bv.recommendationPages(opts as never)) {
@@ -54,10 +54,12 @@ describe("shared conformance suite: recommendationPages", () => {
       }
       expect(pages).toEqual(c.result.pages);
       // the RN SDK sends the subject its own id: the case's anon-1 stands for it
-      const norm = (seen as Array<{ body: Record<string, unknown> }>).map((r) => ({
-        ...r,
-        body: "subject" in r.body ? { ...r.body, subject: "anon-1" } : r.body,
-      }));
+      // every request carries the SDK's default read deadline (250 ms), which the shared case leaves out
+      const norm = (seen as Array<{ body: Record<string, unknown> }>).map((r) => {
+        const { timeoutMs, ...body } = r.body;
+        expect(timeoutMs).toBe(250);
+        return { ...r, body: "subject" in body ? { ...body, subject: "anon-1" } : body };
+      });
       expect(norm).toEqual(c.requestsClient);
     });
   }
