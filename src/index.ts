@@ -4590,6 +4590,21 @@ export {
 export type { KeyValueLike, SqlDatabaseLike, Storage } from "./storage.js";
 export { mmkvStorage, sqliteStorage } from "./storage.js";
 export { TOUCH_ID_MAX, type TouchInput, touchAttrs } from "./touch.js";
+export {
+  type DisputeInput,
+  type DisputeKind,
+  RETURN_EVENTS,
+  RETURN_REASONS,
+  type ReturnOutcome,
+  type ReturnReason,
+  type ReturnRequestedInput,
+  type ReturnResolvedInput,
+  type ReturnedLine,
+  disputeClosedAttrs,
+  disputeOpenedAttrs,
+  returnRequestedAttrs,
+  returnResolvedAttrs,
+} from "./returns.js";
 
 /** One aspect worth asking the user next (PF-119). */
 export interface NextQuestion {
