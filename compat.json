@@ -1,0 +1,56 @@
+{
+  "note": "The Expo SDK versions this package is tested on. One source for the README table (test/compat.test.ts fails when they differ), tools/sdk-ci/react-native.yml and tools/sdk-ci/expo.yml: each entry is one CI job that installs that Expo SDK, aligns its packages (`npx expo install --fix`), type-checks and runs `npx expo export` for iOS and Android with each New Architecture state listed (the legacy architecture is gone from Expo SDK 55). `reactNative` is the version that Expo SDK pins. Entry 50 is the lowest supported SDK; the last three entries are the current and two previous SDKs, which the example app's CI also runs.",
+  "expo": [
+    {
+      "sdk": 50,
+      "reactNative": "0.73",
+      "newArch": [
+        false
+      ],
+      "hermes": true,
+      "expoGo": true,
+      "devBuild": true
+    },
+    {
+      "sdk": 54,
+      "reactNative": "0.81",
+      "newArch": [
+        false,
+        true
+      ],
+      "hermes": true,
+      "expoGo": true,
+      "devBuild": true
+    },
+    {
+      "sdk": 56,
+      "reactNative": "0.85",
+      "newArch": [
+        true
+      ],
+      "hermes": true,
+      "expoGo": true,
+      "devBuild": true
+    },
+    {
+      "sdk": 57,
+      "reactNative": "0.86",
+      "newArch": [
+        true
+      ],
+      "hermes": true,
+      "expoGo": true,
+      "devBuild": true
+    },
+    {
+      "sdk": 58,
+      "reactNative": "0.88",
+      "newArch": [
+        true
+      ],
+      "hermes": true,
+      "expoGo": true,
+      "devBuild": true
+    }
+  ]
+}
