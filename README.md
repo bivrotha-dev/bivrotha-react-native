@@ -379,23 +379,23 @@ exported symbol has no release.
 <!-- since:options:start -->
 | Type | Option | Since |
 |---|---|---|
-| `FlagOpts` | `exposure` | ? |
+| `FlagOpts` | `exposure` | 0.5.0 |
 | `FlagOpts` | `segments` | 0.3.0 |
 | `FlagOpts` | `traits` | 0.3.0 |
 | `FlagOpts` | `preferences` | 0.5.0 |
 | `FlagOpts` | `bucketId` | 0.5.0 |
 | `FlagOpts` | `fallback` | 0.3.0 |
 | `Options` | `propertyKey` | 0.1.0 |
-| `Options` | `bootstrap` | ? |
+| `Options` | `bootstrap` | 0.5.0 |
 | `Options` | `groupId` | 0.5.0 |
 | `Options` | `actor` | 0.5.0 |
 | `Options` | `schemaVersions` | 0.5.0 |
 | `Options` | `visitorToken` | 0.3.0 |
-| `Options` | `appId` | ? |
-| `Options` | `attest` | ? |
-| `Options` | `visitorTokenProvider` | ? |
+| `Options` | `appId` | unreleased |
+| `Options` | `attest` | 0.5.0 |
+| `Options` | `visitorTokenProvider` | 0.5.0 |
 | `Options` | `test` | 0.5.0 |
-| `Options` | `onVisitorTokenExpired` | ? |
+| `Options` | `onVisitorTokenExpired` | 0.5.0 |
 | `Options` | `endpoint` | 0.1.0 |
 | `Options` | `region` | 0.5.0 |
 | `Options` | `proxy` | 0.5.0 |
@@ -409,6 +409,7 @@ exported symbol has no release.
 | `Options` | `sampleRate` | 0.5.0 |
 | `Options` | `sessionTimeoutMs` | 0.5.0 |
 | `Options` | `sessionId` | 0.5.0 |
+| `Options` | `role` | 0.5.0 |
 | `Options` | `host` | 0.5.0 |
 | `Options` | `debug` | 0.5.0 |
 | `Options` | `logger` | 0.5.0 |
@@ -417,9 +418,9 @@ exported symbol has no release.
 | `Options` | `remoteConfig` | 0.5.0 |
 | `Options` | `locale` | 0.1.0 |
 | `Options` | `fetch` | 0.1.0 |
-| `Options` | `onRequest` | ? |
-| `Options` | `onResponse` | ? |
-| `Options` | `requestId` | ? |
+| `Options` | `onRequest` | unreleased |
+| `Options` | `onResponse` | unreleased |
+| `Options` | `requestId` | unreleased |
 | `Options` | `now` | 0.1.0 |
 | `Options` | `maxAccountsPerDevice` | 0.3.0 |
 | `Options` | `traceparent` | 0.5.0 |
@@ -434,7 +435,7 @@ exported symbol has no release.
 | `RemoteConfig` | `sampling` | 0.5.0 |
 | `RemoteConfig` | `redact` | 0.5.0 |
 | `RemoteConfig` | `batch` | 0.5.0 |
-| `RemoteConfig` | `sdkVersions` | ? |
+| `RemoteConfig` | `sdkVersions` | unreleased |
 | `RemoteConfig` | `endpoint` | 0.5.0 |
 | `RemoteConfig` | `purposes` | 0.5.0 |
 | `RemoteConfig` | `maxAccountsPerDevice` | 0.3.0 |
@@ -446,7 +447,11 @@ exported symbol has no release.
 | `RemoteConfig` | `sdk` | 0.5.0 |
 | `RemoteConfig` | `flagsStream` | 0.5.0 |
 | `SendOptions` | `actor` | 0.5.0 |
+| `TrackOptions` | `role` | 0.5.0 |
+| `TrackOptions` | `forSelf` | 0.5.0 |
+| `TrackOptions` | `recipient` | 0.5.0 |
+| `TrackOptions` | `wearer` | 0.5.0 |
 | `TrackOptions` | `groupId` | 0.5.0 |
 | `TrackOptions` | `schemaVersion` | 0.5.0 |
-| `TrackOptions` | `dedupeKey` | ? |
+| `TrackOptions` | `dedupeKey` | unreleased |
 <!-- since:options:end -->
