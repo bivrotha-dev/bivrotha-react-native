@@ -59,6 +59,8 @@ export interface RemoteConfig {
   maxAccountsPerDevice?: number;
   /** The property's session timeout in seconds (event policy, 60 to 86400). Absent: 1800. */
   sessionTimeoutSeconds?: number;
+  /** The consent notice version in force for the property (CS-Q7): record consent under it. */
+  consent?: { currentNotice?: string };
   /**
    * Feature switches (lifecycle, screens, deepLinks, pushToken, flags, messages, recommendations).
    * `false` turns a feature off without a store release; a missing key leaves it on.
