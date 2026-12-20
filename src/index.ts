@@ -854,6 +854,12 @@ export interface RecItem {
     referencePrice?: number;
     /** price / referencePrice; below 1 is under the usual price (with `fields: ["priceVsReference"]`). */
     priceVsReference?: number;
+    /** With `filters.displayCurrency`: the price in it, rounded to its minor unit, indicative (see `fxAsOf`), and its currency. */
+    displayPrice?: number;
+    displayCurrency?: string;
+    /** With `price`: when the price last fell, and how many percent under `previousPrice` it is (one decimal). */
+    priceDroppedAt?: string;
+    dropPercent?: number;
     productKey?: string;
   };
 }
@@ -1122,7 +1128,14 @@ export interface RecommendFilters {
   priceVsReferenceMin?: number;
   /** Keep items priced at most this share of their `referencePrice` (0.8 = at least 20% under). */
   priceVsReferenceMax?: number;
+  /** Restrict: keep only items priced in this currency; nothing is converted. Not with `displayCurrency`. */
   currency?: string;
+  /** Convert: the buyer's ISO 4217 currency. `priceMin` and `priceMax` are amounts in it; items in any currency stay candidates and carry `displayPrice`. A currency without an exchange rate answers 400. Not with `currency`. */
+  displayCurrency?: string;
+  /** `price_dropped`: keep items whose price fell by at least this percent of the pre-drop price (0 to 100). */
+  minDropPercent?: number;
+  /** How recent the change must be, in days (1 to 365): `price_dropped` (default 30), `back_in_stock` and `new_for_you` (default 14). */
+  withinDays?: number;
   /** A category also covers the ones below it: `Shoes` matches `Shoes > Running`, not `Shoestring`. */
   categories?: string[];
   brands?: string[];
@@ -1439,6 +1452,8 @@ export interface Recommendations {
   wearerConfidence?: number;
   /** `true` when the network's interests took part in the ranking (RC-Q9). */
   networkInterests?: boolean;
+  /** With `filters.displayCurrency`: when the exchange rates behind each item's `displayPrice` were last refreshed (RFC 3339). Each item's `displayPrice`, `displayCurrency`, `priceDroppedAt` and `dropPercent` are in its `fields`. */
+  fxAsOf?: string;
   items: RecItem[];
   /** Candidates the edge left out, and why (re-rank mode). */
   removed?: RemovedItem[];
@@ -1571,6 +1586,7 @@ function toRecommendations(
   if (j.wearer) out.wearer = j.wearer;
   if (typeof j.wearerConfidence === "number") out.wearerConfidence = j.wearerConfidence;
   if (typeof j.networkInterests === "boolean") out.networkInterests = j.networkInterests;
+  if (typeof j.fxAsOf === "string") out.fxAsOf = j.fxAsOf;
   if (j.removed) out.removed = j.removed;
   if (j.scope) out.scope = j.scope;
   if (j.sessionApplied !== undefined) out.sessionApplied = j.sessionApplied;
