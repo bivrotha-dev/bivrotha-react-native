@@ -769,6 +769,8 @@ export interface RecItem {
   };
   /** The stated preference keys that lifted this item (a preference rule matched). */
   preferences?: string[];
+  /** `true` on an item `rules.explore` added; its `reason.code` is `exploration`. */
+  exploration?: boolean;
   /** `true` on an item `topUp` added from a fallback strategy; its `reason.code` says which. */
   fallback?: boolean;
   /** Blended answers: the component (strategy) that supplied this item. */
@@ -877,7 +879,9 @@ export type RecommendReasonCode =
   | "stated_preference"
   | "interest"
   | "followed_owner"
-  | "ending_soon";
+  | "ending_soon"
+  | "more_from_owner"
+  | "exploration";
 
 /** A catalog field `fields` may select; `price` brings `previousPrice` and `currency` with it. */
 export type RecommendField =
@@ -975,6 +979,8 @@ export interface RecommendFilters {
   hasImage?: boolean;
   inStock?: boolean;
   excludeSeen?: boolean;
+  /** Default true. `false` lets an anchor that also ranks stay in `viewed_together` and `bought_together`. */
+  excludeAnchors?: boolean;
   excludePurchased?: boolean;
   excludeIds?: string[];
   /**
@@ -1003,7 +1009,7 @@ export interface RecommendRequest {
   slot?: string;
   catalog?: string;
   /** for_you, similar, bought_together, viewed_together, trending, new_for_you, recently_viewed,
-   * popular_in_segment, back_in_stock, price_dropped, popular, newest, recently_updated, lookalike, from_followed, ending_soon (items whose availableUntil is within 72 hours, soonest first; kebab case accepted). */
+   * popular_in_segment, back_in_stock, price_dropped, popular, newest, recently_updated, lookalike, from_followed, ending_soon (items whose availableUntil is within 72 hours, soonest first), more_from_owner (kebab case accepted). */
   strategy?: string;
   /**
    * Lookalike strategy only: the first request and session (referrer, utm {source, medium,
@@ -1014,6 +1020,8 @@ export interface RecommendRequest {
   /** Lookalike strategy only: the banner state, `{ purposes: ["personalization_site"] }`. Never grants network use or the request purpose. */
   consent?: { purposes: string[] };
   itemId?: string;
+  /** Anchor items (at most 50), each an id or `{id, weight}`; replace `itemId` (sending both is a 400 naming `itemId`). */
+  itemIds?: Array<string | { id: string; weight?: number }>;
   segmentId?: string;
   /** Where the answer is shown (MK-86): the word of `context.surface`, for example `app`. */
   surface?: string;
@@ -1037,7 +1045,7 @@ export interface RecommendRequest {
   wearer?: string;
   /** Sent as-is: see docs/recommendations.md, "Every filter, and how it matches" (`knownOnly` drops ids the catalog does not hold; `interactedOnly`, `seenWithinDays` and `purchasedWithinDays` choose whose history counts). */
   filters?: RecommendFilters | Record<string, unknown>;
-  /** pin, boost, bury, diversity, collapse (`groupId`, the default: one item per variation group; `none`: every member); a boost or bury entry is `{field, value, weight}` or, naming a stated list, `{preference, field, weight}`. */
+  /** pin, boost, bury, diversity, collapse (`groupId`, the default: one item per variation group; `none`: every member), `explore: {share}` (0 to 0.5, items the strategy did not rank, flagged `exploration`); a boost or bury entry is `{field, value, weight}` or, naming a stated list, `{preference, field, weight}`. */
   rules?: Record<string, unknown>;
   /**
    * Re-rank mode (needs `candidateIds` or `candidates`): blend your order with the personal ranking,
