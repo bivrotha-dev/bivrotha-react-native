@@ -71,7 +71,7 @@ for (const c of cases) {
     else expect(id).toBe(c.expect.sent);
     if (c.expect.error) {
       expect(errors[0]?.requestId).toBe(c.expect.error.requestId);
-      expect((errors[0]?.error as BivrothaError).requestId).toBe(c.expect.error.requestId);
+      expect((errors[0]?.error as BivrothaError)?.requestId).toBe(c.expect.error.requestId);
     } else if (!c.expect.response || c.expect.response.status < 400) {
       // a rejected batch (status >= 400) reaches onError as well as onResponse; the case only pins the response
       expect(errors).toHaveLength(0);
