@@ -404,6 +404,8 @@ exported symbol has no release.
 <!-- since:options:start -->
 | Type | Option | Since |
 |---|---|---|
+| `ConsentOptions` | `noticeVersion` | ? |
+| `ConsentOptions` | `region` | ? |
 | `FlagOpts` | `exposure` | ? |
 | `FlagOpts` | `segments` | 0.3.0 |
 | `FlagOpts` | `traits` | 0.3.0 |
@@ -434,6 +436,7 @@ exported symbol has no release.
 | `Options` | `sampleRate` | 0.5.0 |
 | `Options` | `sessionTimeoutMs` | 0.5.0 |
 | `Options` | `sessionId` | 0.5.0 |
+| `Options` | `role` | ? |
 | `Options` | `host` | 0.5.0 |
 | `Options` | `debug` | 0.5.0 |
 | `Options` | `logger` | 0.5.0 |
@@ -450,7 +453,10 @@ exported symbol has no release.
 | `Options` | `traceparent` | 0.5.0 |
 | `Options` | `consent` | 0.5.0 |
 | `Options` | `personalization` | 0.3.0 |
+| `Options` | `recordConsent` | ? |
+| `Options` | `storedConsent` | ? |
 | `Options` | `maxEventAgeMs` | unreleased |
+| `RemoteConfig` | `consent` | ? |
 | `RemoteConfig` | `enabled` | 0.3.0 |
 | `RemoteConfig` | `disabledEvents` | 0.5.0 |
 | `RemoteConfig` | `disabledSdkVersions` | 0.5.0 |
@@ -471,8 +477,12 @@ exported symbol has no release.
 | `RemoteConfig` | `sdk` | 0.5.0 |
 | `RemoteConfig` | `flagsStream` | 0.5.0 |
 | `SendOptions` | `actor` | 0.5.0 |
+| `TrackOptions` | `role` | ? |
+| `TrackOptions` | `forSelf` | ? |
+| `TrackOptions` | `recipient` | ? |
+| `TrackOptions` | `wearer` | ? |
 | `TrackOptions` | `groupId` | 0.5.0 |
 | `TrackOptions` | `schemaVersion` | 0.5.0 |
 | `TrackOptions` | `dedupeKey` | ? |
-| `TrackOptions` | `surface` | ? |
+| `TrackOptions` | `surface` | unreleased |
 <!-- since:options:end -->
