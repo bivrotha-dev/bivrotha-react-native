@@ -899,6 +899,7 @@ export type RecommendReasonCode =
   | "interest"
   | "followed_owner"
   | "ending_soon"
+  | "upcoming"
   | "more_from_owner"
   | "exploration"
   | "sponsored"
@@ -935,7 +936,12 @@ export type RecommendField =
   | "imageWidth"
   | "imageHeight"
   | "availableFrom"
-  | "availableUntil";
+  | "availableUntil"
+  | "kind"
+  | "authenticity"
+  | "riskScore"
+  | "ownerStatus"
+  | "ownerRating";
 
 /** Answered with every item whatever `fields` selects. */
 export type RecommendAlwaysField =
@@ -969,13 +975,26 @@ export interface RecommendRange {
   lt?: number;
 }
 
+/** A comparison on one attribute (MK-107): every part given must hold. The names riskScore, ownerRating, authenticity, kind, price and stock read the item's own field. */
+export interface RecommendComparison {
+  eq?: string | number | boolean;
+  ne?: string | number | boolean;
+  in?: Array<string | number | boolean>;
+  /** true: the item has the attribute; false: it has not. */
+  known?: boolean;
+  gte?: number;
+  gt?: number;
+  lte?: number;
+  lt?: number;
+}
 /** One value of `filters.attributes`: a scalar (equal), a list of up to 100 (any of) or a number range. */
 export type RecommendAttributeMatch =
   | string
   | number
   | boolean
   | Array<string | number | boolean>
-  | RecommendRange;
+  | RecommendRange
+  | RecommendComparison;
 
 /** The filters of a recommend request (docs/recommendations.md, "Every filter, and how it matches"). */
 export interface RecommendFilters {
@@ -1017,6 +1036,14 @@ export interface RecommendFilters {
   seenWithinDays?: number;
   /** How far back a purchase counts for `excludePurchased` (1 to 400, default 365). */
   purchasedWithinDays?: number;
+  /** Keep items of these sale kinds (MK-48): fixed, auction, drop, group_buy, show. */
+  kinds?: Array<"fixed" | "auction" | "drop" | "group_buy" | "show">;
+  /** The window of the `ending_soon` strategy in hours, 1 to 720 (default 72). */
+  endsWithinHours?: number;
+  /** The window of the `upcoming` and `upcoming_for_you` strategies in hours, 1 to 720 (default 168). */
+  startsWithinHours?: number;
+  /** Return items whose authenticity is `flagged` too (MK-107); by default they are left out of every answer. */
+  includeFlagged?: boolean;
   knownOnly?: boolean;
   strict?: boolean;
 }
@@ -1336,6 +1363,9 @@ export interface RemovedItem {
     | "over_budget"
     | "preference"
     | "not_live"
+    | "owner_inactive"
+    | "flagged"
+    | "not_entitled"
     | "collapsed"
     | "fatigued"
     | "filtered"
