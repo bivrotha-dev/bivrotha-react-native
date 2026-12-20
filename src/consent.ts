@@ -127,7 +127,9 @@ export type Purpose =
   | "research"
   | "security"
   | "clean_room"
-  | "messaging";
+  | "messaging"
+  | "ai_assist"
+  | "ai_improvement";
 
 const PURPOSE_ALIASES: Record<string, Purpose> = {
   personalisation: "personalization",
@@ -137,6 +139,8 @@ const PURPOSE_ALIASES: Record<string, Purpose> = {
   marketing: "advertising",
   recommendation: "recommendations",
   cleanroom: "clean_room",
+  ai: "ai_assist",
+  ai_training: "ai_improvement",
 };
 const ALL_PURPOSES: readonly Purpose[] = [
   "personalization",
@@ -148,6 +152,8 @@ const ALL_PURPOSES: readonly Purpose[] = [
   "security",
   "clean_room",
   "messaging",
+  "ai_assist",
+  "ai_improvement",
 ];
 
 /** Short name for any accepted spelling (`PURPOSE_ADS`, `ads`, `Clean-Room`); undefined when unknown. */
@@ -165,8 +171,8 @@ export function canonicalPurpose(s: string): Purpose | undefined {
  * A purpose list as the per-purpose answer (DX-44): the four purposes a device answers for are true
  * when listed and false otherwise (`[]` withdraws everything), and `recommendations` is kept apart
  * because it has no switch of its own on the edge. `security` is strictly necessary and always on.
- * A purpose only a server grants (`research`, `clean_room`, `messaging`) or a mistyped name is an
- * error, not a silent no-op.
+ * A purpose only a server grants (`research`, `clean_room`, `messaging`, `ai_assist`,
+ * `ai_improvement`) or a mistyped name is an error, not a silent no-op.
  */
 export function answerFromPurposes(list: readonly string[]): {
   answer: ConsentAnswer;
@@ -176,7 +182,13 @@ export function answerFromPurposes(list: readonly string[]): {
   for (const name of list) {
     const p = canonicalPurpose(String(name));
     if (!p) throw new RangeError(`setConsent: unknown purpose "${String(name)}"`);
-    if (p === "research" || p === "clean_room" || p === "messaging")
+    if (
+      p === "research" ||
+      p === "clean_room" ||
+      p === "messaging" ||
+      p === "ai_assist" ||
+      p === "ai_improvement"
+    )
       throw new RangeError(`setConsent: "${p}" can only be granted from a server`);
     held.add(p);
   }

@@ -3172,7 +3172,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
       return this.#status === "granted" && (this.#recs || this.#personalization);
     if (p === "personalization" || p === "advertising" || p === "measurement")
       return state[p] === "granted";
-    return false; // research, security, clean_room, messaging: a device cannot grant them
+    return false; // research, security, clean_room, messaging, ai_assist, ai_improvement: a device cannot grant them
   }
 
   /**
