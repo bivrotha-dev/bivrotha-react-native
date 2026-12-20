@@ -300,6 +300,23 @@ export interface Logger {
   debug(...a: unknown[]): void;
 }
 
+/** An unread in-app message a journey sent to the install (the app renders `template`). */
+export interface InAppMessage {
+  id: string;
+  journeyId: string;
+  step: string;
+  template: string;
+  createdAt: string;
+  /** What the send step carried; `{}` when none. */
+  data?: Record<string, unknown>;
+  /** 0 to 100, higher first (default 50); the list is already in this order. */
+  priority?: number;
+  /** When the message stops being listed (ISO time). */
+  expiresAt?: string;
+  /** Journeys that enrol once per object (an `enrolKey`): the object this message is about, e.g. an item id. */
+  enrolKey?: string;
+}
+
 export interface RetryPolicy {
   /** Consecutive 408, 429 or 5xx answers for one batch before it is dropped. Default 10; 0 = never. */
   maxRetries?: number;
@@ -2880,13 +2897,13 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    * stable id). `list` is newest first; `markRead` returns how many changed.
    */
   readonly messages = {
-    list: async (o: { limit?: number } = {}): Promise<Record<string, unknown>[]> => {
+    list: async (o: { limit?: number } = {}): Promise<InAppMessage[]> => {
       await this.#init;
       if (this.#status !== "granted" || !this.feature("messages")) return [];
       const lim = o.limit ? `&limit=${o.limit}` : "";
       const j = (await this.#get(
         `${this.#msgPath()}?k=${encodeURIComponent(this.#o.propertyKey)}${lim}`,
-      )) as { messages?: Record<string, unknown>[] };
+      )) as { messages?: InAppMessage[] };
       return j.messages ?? [];
     },
     markRead: async (ids: string[]): Promise<number> => {
