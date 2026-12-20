@@ -815,7 +815,16 @@ export type RecommendField =
   | "owner"
   | "locale"
   | "updatedAt"
-  | "listedAt";
+  | "listedAt"
+  | "description"
+  | "condition"
+  | "conditionNote"
+  | "size"
+  | "sizeSystem"
+  | "color"
+  | "material"
+  | "department"
+  | "gender";
 
 /** Answered with every item whatever `fields` selects. */
 export type RecommendAlwaysField =
