@@ -6,6 +6,7 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- Profile read option `networkRecency` (`7d`, `30d`, `90d`) drops network interests whose newest signal is older (PF-36).
 - Paging and blending (RC-50, RC-58): `recommendations` takes `paging`, `cursor` and `mix` (`RecommendMixEntry`); the answer carries `nextCursor` and `mix` (`RecommendMixServed`) and each item its `strategy`. `recommendationPages(q)` yields every page of one ranked list by following `nextCursor`.
 
 - `recommend()` filters document `interactedOnly`, `seenWithinDays` and `purchasedWithinDays` (RC-59); they are sent as given.
