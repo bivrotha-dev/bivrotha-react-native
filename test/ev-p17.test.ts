@@ -37,14 +37,22 @@ const fakeRn = () => {
         currentState: "active",
         addEventListener: (_t: "change", fn: (s: string) => void) => {
           state.change = fn;
-          return { remove: () => void (state.change = undefined) };
+          return {
+            remove: () => {
+              state.change = undefined;
+            },
+          };
         },
       },
       Linking: {
         getInitialURL: async () => null,
         addEventListener: (_t: "url", fn: (e: { url: string }) => void) => {
           state.url = fn;
-          return { remove: () => void (state.url = undefined) };
+          return {
+            remove: () => {
+              state.url = undefined;
+            },
+          };
         },
       },
     },
