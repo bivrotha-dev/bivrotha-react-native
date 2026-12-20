@@ -2863,6 +2863,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     o: {
       subject?: { anonymousId?: string; accountId?: string } | null;
       context?: Record<string, unknown> | null;
+      /** Also answer `explain` (the closest dimensions) and `explainValues`. */
+      explain?: boolean;
     } = {},
   ): Promise<LookalikeScoreResponse> {
     if (!seed) throw new Error("lookalikeScore: seed is required");
