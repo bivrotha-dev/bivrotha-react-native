@@ -970,7 +970,9 @@ export type RecommendReasonCode =
   | "session"
   | "complements"
   | "query_match"
-  | "saved_search";
+  | "saved_search"
+  | "lookalike_attributes"
+  | "popular_elsewhere";
 
 /** A catalog field `fields` may select; `price` brings `previousPrice` and `currency` with it. */
 export type RecommendField =
