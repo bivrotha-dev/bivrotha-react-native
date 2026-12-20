@@ -44,6 +44,7 @@ import {
   sdkVersionNotice,
   versionKilled,
 } from "./rules.js";
+import { type GroupClient, groupClient } from "./group.js";
 import { opOf, type RequestInfo, type ResponseInfo, sentIds } from "./request-hooks.js";
 import type { Storage } from "./storage.js";
 import { eventTraceparent } from "./trace.js";
@@ -368,6 +369,12 @@ export interface Options {
   bootstrap?: { flags?: Flag[] | FlagsDocument | Record<string, string> };
   /** The group every event is about unless `track` names another. Sent as the event's `groupId`. */
   groupId?: string;
+  /**
+   * A group-bound read token your server minted (POST /v1/group-tokens, MK-8) for the group
+   * `groupId` names. It is the credential of `groupReads` only: that group's relationship,
+   * audience, analytics and recommend routes and nothing else. Needs `groupId`.
+   */
+  groupToken?: string;
   /**
    * Who causes the events of this client, for an app that runs on behalf of staff, a system or an
    * agent; leave it unset for events by the people using the app. A call's `options.actor` wins.
@@ -1422,8 +1429,17 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    */
   #accounts: string[] = [];
 
+  /** The reads a `groupToken` allows, for the group `groupId` names; undefined without a token. */
+  readonly groupReads: GroupClient | undefined;
+
   constructor(o: Options) {
     this.#o = o;
+    if (o.groupToken && !o.groupId)
+      throw new BivrothaError(
+        "groupToken needs groupId, the group it is bound to",
+        0,
+        "group_token_group",
+      );
     this.#log = makeLogger(o);
     // Credential kind by prefix (DX-11): never print the key.
     if (o.propertyKey.startsWith("bvk_") || o.propertyKey.startsWith("bvpat_"))
@@ -1435,6 +1451,15 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     if (!o.propertyKey.startsWith("bvp_")) this.#log.warn("propertyKey should start with bvp_");
     this.#retry = { maxRetries: 10, baseDelayMs: 1000, maxDelayMs: 60_000, ...o.retry };
     this.#proxy = o.proxy === undefined ? undefined : proxyEndpoint(o.proxy);
+    const host = this.#proxy ?? o.endpoint;
+    this.groupReads = o.groupToken
+      ? groupClient({
+          token: o.groupToken,
+          group: o.groupId ?? "",
+          ...(host ? { host } : {}),
+          ...(o.fetch ? { fetch: o.fetch } : {}),
+        })
+      : undefined;
     this.#maxAgeMs = o.maxEventAgeMs ?? DEFAULT_MAX_AGE_MS;
     this.#appId = o.appId || hostAppId();
     if (o.attest)
