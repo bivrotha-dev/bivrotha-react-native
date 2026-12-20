@@ -1049,7 +1049,7 @@ export interface RecommendRequest {
   /** Sent as-is: see docs/recommendations.md, "Every filter, and how it matches" (`knownOnly` drops ids the catalog does not hold; `interactedOnly`, `seenWithinDays` and `purchasedWithinDays` choose whose history counts). */
   filters?: RecommendFilters | Record<string, unknown>;
   /**
-   * pin, boost, bury, diversity, collapse (`groupId`, the default: one item per variation group; `none`: every member), `explore: {share}` (0 to 0.5, items the strategy did not rank, flagged `exploration`); a boost or bury entry is `{field, value, weight}` or, naming a stated list, `{preference, field, weight}`.
+   * pin, boost, bury, diversity (one rule or a list of up to 5 `{field, max?, minGap?}`: `max` is a hard cap per value, `minGap` keeps that many items between two of one value), collapse (`groupId`, the default: one item per variation group; `none`: every member), `explore: {share}` (0 to 0.5, items the strategy did not rank, flagged `exploration`); a boost or bury entry is `{field, value, weight}` or, naming a stated list, `{preference, field, weight}`.
    * `fatigue` (RC-68): `{after, withinDays, weight?, exclude?}` demotes, or leaves out, an item shown `after` times
    * within `withinDays` days and never clicked; it needs the org's impression memory and consent, else `warnings` has `fatigue_inactive`.
    */
@@ -1214,6 +1214,8 @@ export interface Recommendations {
       reason: "unknown_item" | "filtered" | "hidden" | "below_relevance" | "no_position";
     }>;
   };
+  /** What the slot's exposure rule did (RC-55): owners or brands held back for their share, and how many items exploration added. */
+  exposure?: { field: "owner" | "brand"; capped: string[]; explored: number };
   /** `fatigue_inactive`: `rules.fatigue` did nothing (no impression memory, no consent). */
   warnings?: Array<"fatigue_inactive" | (string & {})>;
   /** False when the list was built without the person's profile (no consent, or no signal). */
@@ -1253,6 +1255,8 @@ export interface RecommendationShownProps {
   viewedItemIds?: string[];
   /** The sponsored items of the list (RC-69), kept out of `itemIds` so the report counts them as their own line. */
   sponsoredItemIds?: string[];
+  /** The items of `itemIds` with `exploration: true` (RC-55): the exposure report counts them as explored. */
+  exploredItemIds?: string[];
   /** The `searchId` of the search that produced the list (RC-72). */
   searchId?: string;
 }
@@ -1363,6 +1367,7 @@ function toRecommendations(
   if (typeof j.available === "number") out.available = j.available;
   if (j.nextCursor) out.nextCursor = j.nextCursor;
   if (j.mix) out.mix = j.mix;
+  if (j.exposure) out.exposure = j.exposure;
   return out;
 }
 
