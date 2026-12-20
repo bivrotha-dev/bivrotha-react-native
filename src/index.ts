@@ -271,6 +271,12 @@ export interface TrackOptions extends SendOptions {
    */
   groupId?: string;
   /**
+   * Every group this event is about, one per kind: `{ store: "981", business: "12" }` (at most 8
+   * kinds). Merged over the `groups` option and `setGroupContext`, per kind. A label: it adds no
+   * membership.
+   */
+  groups?: Record<string, string>;
+  /**
    * Major version of your registered schema for this event to validate against (EV-56). Omit or 0:
    * the latest active version. Overrides `Options.schemaVersions` for this call.
    */
@@ -368,6 +374,8 @@ export interface Options {
   bootstrap?: { flags?: Flag[] | FlagsDocument | Record<string, string> };
   /** The group every event is about unless `track` names another. Sent as the event's `groupId`. */
   groupId?: string;
+  /** The groups every event is about, one per kind, unless a call or `setGroupContext` says otherwise (EV-91). */
+  groups?: Record<string, string>;
   /**
    * Who causes the events of this client, for an app that runs on behalf of staff, a system or an
    * agent; leave it unset for events by the people using the app. A call's `options.actor` wins.
@@ -574,6 +582,8 @@ export interface WireEvent {
   };
   /** The group the event is about (`track` option or the `groupId` option). */
   groupId?: string;
+  /** The groups the event is about, by kind (EV-91). */
+  groups?: Record<string, string>;
   attributes: Attrs;
   /** Trait operators of an identify or traits event (EV-74), as the edge reads them. */
   $setOnce?: Record<string, unknown>;
@@ -1397,6 +1407,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   #usage = new Map<string, number>();
   #usageTimer: ReturnType<typeof setTimeout> | undefined;
   #groupId: string | undefined;
+  #groupContext: { groupId?: string; groups?: Record<string, string> } = {};
   #role: string | undefined;
   #cfg: RemoteConfig = {};
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -1993,7 +2004,11 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     await this.#track("alias", { previousId });
   }
 
-  /** Associates the user with a group (company, store, team); later events carry `$group_id`. */
+  /**
+   * Associates the user with a group (company, store, team); later events carry `$group_id`. The
+   * traits become the group's traits only when sent from a server SDK; from an app they stay on
+   * the event.
+   */
   async group(id: string, traits: Attrs = {}, options?: SendOptions): Promise<void> {
     this.#groupId = id;
     await this.#track("group", { ...traits, groupId: id }, options);
@@ -2065,6 +2080,15 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   /** Sets (no argument: clears) the role sent as `context.role` on later events. */
   setRole(role?: string): void {
     this.#role = role || undefined;
+  }
+
+  /**
+   * Sets (no argument: clears) the groups every later event is about: `groupId` and `groups` (one
+   * per kind). A call's own `groupId` / `groups` win, per kind; the context wins over the options.
+   * It sends no event and `reset()` keeps it: it describes the app, not the person.
+   */
+  setGroupContext(ctx?: { groupId?: string; groups?: Record<string, string> }): void {
+    this.#groupContext = ctx ? { ...ctx } : {};
   }
 
   async reset(): Promise<void> {
@@ -3297,6 +3321,9 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
         extra.$group_id = this.#groupId;
     }
     const traceparent = eventTraceparent(this.#o);
+    // per call, then setGroupContext, then the option
+    const groupId = to?.groupId ?? this.#groupContext.groupId ?? this.#o.groupId;
+    const groups = { ...this.#o.groups, ...this.#groupContext.groups, ...to?.groups };
     return {
       eventId: uuidv7(now),
       eventName,
@@ -3310,7 +3337,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       // Analytics always, plus each other purpose granted so far (CS-27).
       purposes: wirePurposes(this.consentState()),
       context,
-      ...((to?.groupId ?? this.#o.groupId) ? { groupId: to?.groupId ?? this.#o.groupId } : {}),
+      ...(groupId ? { groupId } : {}),
+      ...(Object.keys(groups).length ? { groups } : {}),
       attributes: { ...attributes, ...extra },
       ...(to?.setOnce ? { $setOnce: to.setOnce } : {}),
       ...(to?.inc ? { $inc: to.inc } : {}),
