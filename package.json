@@ -50,7 +50,7 @@
     "prepack": "npm run build",
     "typecheck": "tsc --noEmit -p .",
     "lint": "biome ci .",
-    "test": "vitest run"
+    "test": "pnpm build && vitest run"
   },
   "devDependencies": {
     "@biomejs/biome": "catalog:",
