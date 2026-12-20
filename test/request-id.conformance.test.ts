@@ -71,7 +71,10 @@ for (const c of cases) {
     if (c.expect.error) {
       expect(errors[0]?.requestId).toBe(c.expect.error.requestId);
       expect((errors[0]?.error as BivrothaError).requestId).toBe(c.expect.error.requestId);
-    } else expect(errors).toHaveLength(0);
+    } else if (!c.expect.response || c.expect.response.status < 400) {
+      // a rejected batch (status >= 400) reaches onError as well as onResponse; the case only pins the response
+      expect(errors).toHaveLength(0);
+    }
     if (c.expect.response) {
       expect(responses[0]).toMatchObject(c.expect.response);
       expect(responses[0]?.durationMs).toBeGreaterThanOrEqual(0);

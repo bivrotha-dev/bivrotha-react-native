@@ -61,7 +61,9 @@ describe("personalization surface", () => {
     expect(await c.recommend({ candidateIds: ["a"] })).toEqual([]);
     await c.setConsent("granted");
     expect(await c.variant("checkout", { fallback: "off" })).toBe("off");
-    expect(e.calls.filter((x) => x.method === "GET")).toHaveLength(0);
+    // consent alone reads the rules (a `necessary` flag needs no personalization, AJ-67); nothing is sent
+    expect(e.calls.filter((x) => x.method !== "GET")).toHaveLength(0);
+    expect(e.calls.every((x) => new URL(x.url).pathname === "/v1/flags")).toBe(true);
   });
 
   it("evaluates flags locally and tracks one $exposure", async () => {
@@ -250,6 +252,7 @@ describe("personalization surface", () => {
     const seen: { method?: string | undefined; client?: string | undefined }[] = [];
     const f: typeof fetch = async (_u, init) => {
       const h = init?.headers as Record<string, string> | undefined;
+      if (String(_u).includes("/v1/sdk-config")) return new Response("{}");
       seen.push({ method: init?.method, client: h?.["x-bivrotha-client"] });
       return new Response("{}");
     };

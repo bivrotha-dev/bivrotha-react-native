@@ -3233,8 +3233,9 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       ? this.#cfg.sessionTimeoutSeconds * 1000
       : (this.#o.sessionTimeoutMs ?? 30 * 60_000);
     if (now - this.#session.at > timeout) {
+      // a link opened at launch sets the campaign before the first session exists: keep it for that one
+      if (this.#session.id) this.#campaign = undefined;
       this.#session = { id: uuidv7(now), at: now };
-      this.#campaign = undefined;
     }
     this.#session.at = now;
     return this.#session.id;

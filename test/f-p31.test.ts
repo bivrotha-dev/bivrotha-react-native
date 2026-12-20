@@ -11,6 +11,7 @@ import {
   type Storage,
   type WireEvent,
 } from "../src/index";
+import { unwire } from "./wire";
 
 const mem = (m = new Map<string, string>()): Storage & { m: Map<string, string> } => ({
   m,
@@ -28,7 +29,7 @@ function edge(cfg: RemoteConfig = {}) {
   const f: typeof fetch = async (u, init) => {
     if (String(u).includes("/v1/consent/self")) return new Response("{}", { status: 202 });
     if (String(u).includes("/v1/sdk-config")) return new Response(JSON.stringify(cfg));
-    batches.push(JSON.parse(String(init?.body)));
+    batches.push(unwire(JSON.parse(String(init?.body))));
     return new Response("{}", { status: 202 });
   };
   return { batches, f };
@@ -66,6 +67,7 @@ describe("route templates (MK-79)", () => {
         remoteConfig: false,
         logger: { ...quiet, warn },
       });
+      warn.mockClear(); // the constructor warns about a key that is not bvp_…
       await c.setConsent("granted");
       await c.screen("/listing/[id]");
       await c.screen("/listing/123456");
@@ -237,7 +239,11 @@ describe("remote feature switches (MK-79)", () => {
     await c.setPersonalization(true);
     seen.length = 0;
     expect(await c.variant("checkout", { fallback: "off" })).toBe("off");
-    expect(await c.recommendations({})).toEqual({ fallback: "feature_disabled", items: [] });
+    expect(await c.recommendations({})).toEqual({
+      fallback: "feature_disabled",
+      items: [],
+      personalized: false,
+    });
     expect(await c.messages.list()).toEqual([]);
     expect(await c.messages.markRead(["m1"])).toBe(0);
     expect(seen).toEqual([]);

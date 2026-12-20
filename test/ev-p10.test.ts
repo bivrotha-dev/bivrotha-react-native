@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Bivrotha, type Storage, type WireEvent } from "../src/index";
+import { unwire } from "./wire";
 
 const DAY = 24 * 60 * 60 * 1000;
 const mem = (m = new Map<string, string>()): Storage & { m: Map<string, string> } => ({
@@ -25,7 +26,7 @@ describe("sentAt on every attempt (EV-28, EV-Q18)", () => {
       now: () => t,
       fetch: async (_u, i) => {
         if (String(_u).includes("/v1/consent/self")) return new Response("{}", { status: 202 });
-        attempts.push(JSON.parse(String(i?.body)));
+        attempts.push(unwire(JSON.parse(String(i?.body))));
         if (failures-- > 0) throw new Error("offline");
         return new Response("{}", { status: 202 });
       },
