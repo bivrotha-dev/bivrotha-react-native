@@ -50,6 +50,8 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Changed
 
+- `recommendations()` follows one rule for failures (RC-79). One attempt, its own timeout (`timeoutMs` 20 to 60000, else the new option `recommendTimeoutMs`, default 300 ms). A 429, a 5xx, a timeout and a network error no longer throw: the call resolves an empty list with `fallback: "unavailable"` and `error: { status, code }`, and `onError` is told (kind `recommend`). A 400, 401, 403, 404, 413 and 421 still throw. `throwOnError: true` (option or per call) restores throwing. The request carries `timeoutMs` 50 ms shorter than the SDK's own. `recommend(candidateIds)` returns `[]` for an outage. Behaviour change: a caller that relied on the exception sets `throwOnError`.
+
 - A secret key (`bvk_`) or management token (`bvpat_`) passed as the property key is refused with the error code `secret_key_in_client`; a key that does not start with `bvp_` logs one warning, `propertyKey should start with bvp_`. The key is never printed. Docs and examples spell the keys `bvp_...` (public), `bvk_...` (secret) and `bvpat_...` (management).
 - Feature-key examples use `features(["affinity:*", "intent"])` and a result like `{ "affinity:commerce.fashion": 0.7, intent: 2 }` instead of `interest.*`, which the edge never served. Glob rule: `*` matches any run of characters, including `/`, `.` and `:`.
 

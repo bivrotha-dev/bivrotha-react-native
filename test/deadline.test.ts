@@ -38,13 +38,13 @@ it("features sends timeoutMs and reports the deadline fallback through onMeta", 
   expect(meta).toEqual({ fallback: "deadline", serverTiming: { edgeMs: 3.2, engineMs: 11.8 } });
 });
 
-it("recommendations sends timeoutMs in the body and carries serverTiming", async () => {
+it("recommendations sends timeoutMs less 50 ms in the body and carries serverTiming", async () => {
   const m = await client(
     { recId: "r1", fallback: "deadline", personalized: false, items: [] },
     timing,
   );
   const r = await m.c.recommendations({ timeoutMs: 120 });
-  expect((m.bodies.at(-1) as { timeoutMs: number }).timeoutMs).toBe(120);
+  expect((m.bodies.at(-1) as { timeoutMs: number }).timeoutMs).toBe(70);
   expect(r.fallback).toBe("deadline");
   expect(r.serverTiming).toEqual({ edgeMs: 3.2, engineMs: 11.8 });
 });
@@ -53,7 +53,7 @@ it("refuses a timeoutMs the edge would refuse, before any call", async () => {
   const m = await client({});
   const before = m.urls.length;
   await expect(m.c.features(["*"], { timeoutMs: 10 })).rejects.toThrow(/timeoutMs/);
-  await expect(m.c.recommendations({ timeoutMs: 9999 })).rejects.toThrow(/timeoutMs/);
+  await expect(m.c.recommendations({ timeoutMs: 60001 })).rejects.toThrow(/timeoutMs/);
   expect(m.urls.length).toBe(before);
 });
 
