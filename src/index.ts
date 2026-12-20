@@ -3297,6 +3297,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
       locale?: string;
       /** With `explain: true`: also `reasonText` and `reasonKind` on each explained value, in this locale (PF-103). */
       explainLocale?: string;
+      /** With the interests section: drop network interests whose newest signal is older than this bucket (PF-36). */
+      networkRecency?: "7d" | "30d" | "90d";
       /** "merged" (default), or "property": only what this property's own events built. */
       scope?: "merged" | "property";
       /** Edge deadline in ms (20..3000): past it the answer is `{known: false, fallback: "deadline"}`. */
@@ -3323,6 +3325,11 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
     if (o.explain) q.push(`explain=${o.explain === "display" ? "display" : "1"}`);
     if (o.locale) q.push(`locale=${encodeURIComponent(o.locale)}`);
     if (o.explainLocale) q.push(`explainLocale=${encodeURIComponent(o.explainLocale)}`);
+    if (o.networkRecency) {
+      if (!["7d", "30d", "90d"].includes(o.networkRecency))
+        throw new RangeError('profile: networkRecency is "7d", "30d" or "90d"');
+      q.push(`networkRecency=${o.networkRecency}`);
+    }
     if (o.scope) q.push(`scope=${o.scope}`);
     if (o.afterEvent) {
       q.push(`afterEvent=${encodeURIComponent(o.afterEvent)}`);
