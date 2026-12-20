@@ -1511,6 +1511,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     record: boolean,
   ): Promise<void> {
     const was = this.#status;
+    const held = this.consentState();
     this.#status = s;
     if (answer) {
       for (const p of ["advertising", "measurement", "personalization"] as const) {
@@ -1578,6 +1579,17 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       else await this.#o.storage.removeItem(PKEY);
     }
     if (answer?.personalization === false) this.#flags = undefined;
+    // CS-35: one purpose withdrawn while analytics stays granted. With recordConsent the denial is
+    // the PUT /v1/consent/self above; without it the edge is told by a consent.revoke notice naming
+    // just that purpose. Queued events carry the analytics purpose only: nothing to drop.
+    if (record && this.#o.recordConsent === false && s === "granted" && was === "granted") {
+      const now = this.consentState();
+      const withdrawn = (["advertising", "measurement", "personalization"] as const).filter(
+        (p) => held[p] === "granted" && now[p] === "denied",
+      );
+      if (withdrawn.length)
+        await this.#post([this.#make("consent.revoke", { purposes: withdrawn })]).catch(() => {});
+    }
     if (this.#pendingConsent) await this.#sendConsent().catch(() => false);
   }
 

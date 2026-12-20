@@ -163,6 +163,32 @@ it("revoke purges storage and notifies", async () => {
   expect(e.got.flatMap((x) => x.body.events).map((x) => x.eventName)).not.toContain("consent.revoke");
 });
 
+it("withdrawing personalization tells the edge that purpose only and keeps the queue (CS-35)", async () => {
+  const e = edge();
+  const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: e.f, logger: quiet });
+  await c.setConsent("granted");
+  await c.setPersonalization(true);
+  await c.setPersonalization(false);
+  // with recordConsent (the default) the denial is written to /v1/consent/self, no notice event
+  expect(e.self.at(-1)).toMatchObject({ method: "PUT", body: { purposes: { personalization: false } } });
+  expect(e.got.flatMap((x) => x.body.events).map((x) => x.eventName)).not.toContain("consent.revoke");
+  expect(c.consent).toBe("granted");
+});
+
+it("without recordConsent a partial withdrawal is a consent.revoke notice for that purpose (CS-35)", async () => {
+  const e = edge();
+  const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: e.f, logger: quiet, recordConsent: false });
+  await c.setConsent("granted");
+  await c.setPersonalization(true);
+  await c.setPersonalization(false);
+  const notice = e.got.flatMap((x) => x.body.events).find((x) => x.eventName === "consent.revoke");
+  expect(notice?.attributes.purposes).toEqual(["personalization"]);
+  expect(c.consent).toBe("granted");
+  e.got.length = 0;
+  await c.setPersonalization(false); // already off: nothing to tell
+  expect(e.got).toEqual([]);
+});
+
 it("identify scopes later events to the account", async () => {
   const e = edge();
   const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: e.f });
