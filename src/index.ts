@@ -907,7 +907,9 @@ export type RecommendField =
   | "color"
   | "material"
   | "department"
-  | "gender";
+  | "gender"
+  | "productKey"
+  | "groupId";
 
 /** Answered with every item whatever `fields` selects. */
 export type RecommendAlwaysField =
