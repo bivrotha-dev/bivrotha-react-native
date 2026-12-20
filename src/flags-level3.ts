@@ -99,7 +99,9 @@ export function evaluateLevel3(
       f = {
         ...f,
         rollout_pct: 0,
-        rules: f.rules?.map((r) => (r.variant === undefined ? { ...r, rollout_pct: 0 } : r)),
+        ...(f.rules && {
+          rules: f.rules.map((r) => (r.variant === undefined ? { ...r, rollout_pct: 0 } : r)),
+        }),
       };
   }
   if (f.rules?.some((r) => r.conditions?.some((x) => LEVEL3_OPS.has(x.op)))) {
@@ -107,11 +109,13 @@ export function evaluateLevel3(
       ...f,
       rules: f.rules.map((r) => ({
         ...r,
-        conditions: r.conditions?.map((x) =>
-          LEVEL3_OPS.has(x.op)
-            ? { attr: "subject", op: matchesLevel3(x, ctx) ? "exists" : "not_exists" }
-            : x,
-        ),
+        ...(r.conditions && {
+          conditions: r.conditions.map((x) =>
+            LEVEL3_OPS.has(x.op)
+              ? { attr: "subject", op: matchesLevel3(x, ctx) ? "exists" : "not_exists" }
+              : x,
+          ),
+        }),
       })),
     };
   }

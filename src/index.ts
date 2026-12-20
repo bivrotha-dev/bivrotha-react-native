@@ -2006,7 +2006,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
         }),
       };
     }
-    return { d, exposure };
+    return exposure ? { d, exposure } : { d };
   }
 
   /**
