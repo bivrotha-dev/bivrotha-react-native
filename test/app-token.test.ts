@@ -65,6 +65,7 @@ const attestor = () => {
 
 const client = (e: ReturnType<typeof edge>, a: ReturnType<typeof attestor>) =>
   new Bivrotha({
+    recordConsent: false, // this test does not read the consent write (CS-27)
     propertyKey: "bvp_x",
     storage: store(),
     fetch: e.f,
@@ -112,6 +113,7 @@ describe("app attestation (CS-80)", () => {
     const a = attestor();
     const errors: string[] = [];
     const c = new Bivrotha({
+      recordConsent: false, // this test does not read the consent write (CS-27)
       propertyKey: "bvp_x",
       storage: store(),
       fetch: e.f,
@@ -132,6 +134,7 @@ describe("app attestation (CS-80)", () => {
   it("without the option nothing is exchanged and no token is sent", async () => {
     const e = edge();
     const c = new Bivrotha({
+      recordConsent: false, // this test does not read the consent write (CS-27)
       propertyKey: "bvp_x",
       storage: store(),
       fetch: e.f,
@@ -168,6 +171,7 @@ describe("conformance: appTokens", () => {
       const e = edge({ ttlMs: (c.ttlSeconds ?? 3600) * 1000 });
       const a = attestor();
       const client = new Bivrotha({
+        recordConsent: false, // this test does not read the consent write (CS-27)
         propertyKey: "bvp_x",
         storage: store(),
         fetch: e.f,

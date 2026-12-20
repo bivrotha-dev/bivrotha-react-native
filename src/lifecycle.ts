@@ -166,7 +166,10 @@ function pushData(p: PushPayload): Record<string, unknown> | undefined {
     const v = queue[i];
     if (!isObj(v)) continue;
     if (typeof v.bivrotha_message_id === "string") return v;
-    queue.push(v.data, v.userInfo, v.response, v.notification, v.request, v.content);
+    // only objects are queued, so the depth limit counts real nesting, not the keys a level lacks
+    queue.push(
+      ...[v.data, v.userInfo, v.response, v.notification, v.request, v.content].filter(isObj),
+    );
   }
   return undefined;
 }

@@ -34,6 +34,7 @@ describe("shared conformance suite: recommendBatch", () => {
         return new Response(JSON.stringify(c.response));
       };
       const bv = new Bivrotha({
+        recordConsent: false, // this test does not read the consent write (CS-27)
         propertyKey: "pk",
         storage: mem(),
         fetch: f,

@@ -50,6 +50,7 @@ for (const c of cases) {
     const responses: ResponseInfo[] = [];
     const fixed = c.options.requestId;
     const bv = new Bivrotha({
+      recordConsent: false, // this test does not read the consent write (CS-27)
       propertyKey: "bvp_conf",
       storage: storage(),
       fetch: f,

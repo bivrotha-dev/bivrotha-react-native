@@ -55,7 +55,9 @@ function queued(m: Map<string, string>): { eventName: string }[] {
 const chunkKeys = (m: Map<string, string>) => [...m.keys()].filter((k) => k.startsWith("bvr_q:"));
 
 const quiet = { error() {}, warn() {}, info() {}, debug() {} };
-const isConfig = (u: unknown) => String(u).includes("/v1/sdk-config");
+// not a batch: the remote config read and the consent write (CS-27) both answer {} and are not recorded
+const isConfig = (u: unknown) =>
+  String(u).includes("/v1/sdk-config") || String(u).includes("/v1/consent/self");
 
 /** A recording edge: batches answer `status`; the remote config is `cfg` and is not recorded. */
 function edge(status = 200, cfg: RemoteConfig = {}) {
@@ -137,7 +139,9 @@ it("keeps queue on 5xx, drops on 4xx", async () => {
     logger: quiet,
     onError: (e) => errors.push(e),
     fetch: async (u) =>
-      isConfig(u) ? new Response("{}") : new Response('{"error":"invalid_event"}', { status: 400 }),
+      isConfig(u) || String(u).includes("/v1/consent/self")
+        ? new Response("{}")
+        : new Response('{"error":"invalid_event"}', { status: 400 }),
   });
   await c2.setConsent("granted");
   expect(queued(s.m)).toHaveLength(0);
@@ -239,6 +243,7 @@ const shared = whole.mobile as unknown as {
   cases: {
     name: string;
     requires?: string[];
+    sdks?: string[];
     steps: Step[];
     expect: {
       sent?: string[][];
@@ -286,7 +291,7 @@ it("runs every shared mobile case, the timer cases included", () => {
   expect(timed.length).toBeGreaterThanOrEqual(4);
 });
 
-it.each(runnable)("conformance: $name", async ({ steps, expect: want }) => {
+it.each(runnable)("conformance: $name", async ({ steps, expect: want, sdks }) => {
   vi.useFakeTimers();
   const s = mem();
   const sent: { url: string; events: Record<string, unknown>[]; wire: Wire }[] = [];
@@ -308,6 +313,8 @@ it.each(runnable)("conformance: $name", async ({ steps, expect: want }) => {
       fetch: f,
       endpoint: "https://e",
       logger: quiet,
+      // the shared cases describe the revoke notice; a case written for this SDK means the consent write
+      recordConsent: sdks?.includes("react-native") === true,
       // the failed config read while offline is not part of the shared expectations
       onError: (e) => void (e.kind !== "config" && errors.push(e.kind)),
     });
@@ -614,12 +621,16 @@ it.each((whole as unknown as { recommendGet: { cases: LookalikeCase[] } }).recom
   async (c) => {
     const seen: unknown[] = [];
     const f: typeof fetch = async (u, init) => {
+      if (String(u).includes("/v1/consent/self")) return new Response("{}", { status: 202 });
       const url = new URL(String(u));
       url.searchParams.delete("k");
       seen.push({
         method: init?.method,
         path: url.pathname,
-        ...(init?.body === undefined ? {} : { body: JSON.parse(String(init.body)) }),
+        // the edge's deadline rides in a POST body (RC-79); the shared case does not name it
+        ...(init?.body === undefined
+          ? {}
+          : { body: (({ timeoutMs: _t, ...b }) => b)(JSON.parse(String(init.body))) }),
         ...(url.search ? { query: Object.fromEntries(url.searchParams) } : {}),
       });
       return new Response(JSON.stringify(c.response ?? {}));
@@ -661,6 +672,7 @@ it.each(
   const seen: { method?: string | undefined; path: string; body: Record<string, unknown> }[] = [];
   const r = c.response;
   const f: typeof fetch = async (u, init) => {
+    if (String(u).includes("/v1/consent/self")) return new Response("{}", { status: 202 });
     seen.push({
       method: init?.method,
       path: new URL(String(u)).pathname,
@@ -880,13 +892,15 @@ describe("scheduled flush and retry", () => {
       logger: quiet,
       remoteConfig: false,
       requestTimeoutMs: 700,
-      fetch: (_u, init) =>
-        new Promise((_ok, fail) => {
-          init?.signal?.addEventListener("abort", () => {
-            aborted++;
-            fail(new Error("aborted"));
-          });
-        }),
+      fetch: (u, init) =>
+        isConfig(u)
+          ? Promise.resolve(new Response("{}"))
+          : new Promise((_ok, fail) => {
+              init?.signal?.addEventListener("abort", () => {
+                aborted++;
+                fail(new Error("aborted"));
+              });
+            }),
     });
     await c.setConsent("granted");
     await c.track("a");
@@ -1099,6 +1113,7 @@ describe("remote rules and options", () => {
   it("remote endpoint moves sends to the regional host; proxy wins over both", async () => {
     const urls: string[] = [];
     const f: typeof fetch = async (u) => {
+      if (String(u).includes("/v1/consent/self")) return new Response("{}", { status: 202 });
       urls.push(String(u));
       return new Response(isConfig(u) ? '{"endpoint":"https://eu.edge.test/"}' : "{}");
     };

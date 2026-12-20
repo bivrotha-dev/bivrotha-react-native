@@ -50,6 +50,7 @@ describe("push token registration (IN-31, conformance pushRegistration)", () => 
         return new Response("{}", { status: 202 });
       };
       const client = new Bivrotha({
+        recordConsent: false, // this test does not read the consent write (CS-27)
         propertyKey: "pk",
         storage: mem(),
         fetch: f,
@@ -74,6 +75,7 @@ describe("push token registration (IN-31, conformance pushRegistration)", () => 
 
   it("trackPushOpened tells whether it sent anything", async () => {
     const client = new Bivrotha({
+      recordConsent: false, // this test does not read the consent write (CS-27)
       propertyKey: "pk",
       storage: mem(),
       fetch: async () => new Response("{}", { status: 202 }),
