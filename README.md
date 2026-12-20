@@ -111,6 +111,72 @@ const nav = useNavigationContainerRef();
 </NavigationContainer>;
 ```
 
+## Screens
+
+`screen(name)` sends a `screen_view` with the previous screen as `from`. Two helpers wire it to a
+router without this package importing one.
+
+React Navigation: `onStateChange={screenTracker(bvr, nav)}` (see Quick start).
+
+A file-based router (Expo Router or any other that gives you the pathname and the matched
+segments): call `routeTracker(client)` with both on every change. The screen name is the route
+pattern, `segments.join("/")`, so ids do not make a screen per item; the pathname without query or
+fragment goes along as `path`. A change to the same pattern with another path (`/listing/42` to
+`/listing/43`) is a new view; the same path twice is one.
+
+```tsx
+import { routeTracker } from "@bivrotha/react-native";
+
+const track = routeTracker(bvr);
+export default function Layout() {
+  const pathname = usePathname();
+  const segments = useSegments();
+  useEffect(() => track(pathname, segments), [pathname, segments]);
+  return <Slot />;
+}
+```
+
+With `@bivrotha/react/client` the same is one line in the root layout:
+`useScreenTracking(usePathname(), useSegments())`. Without segments the name is the pathname.
+See the [Expo Router page](https://bivrotha.com/docs/integrations/expo-router).
+
+## Sessions
+
+Every event except `consent.revoke` carries `context.sessionId` (and `attributes.$session_id`, the
+same value): the browser's rule. A session continues while the gap since the last event is under
+`sessionTimeoutMs` (default 30 minutes, overridden by the property's `sessionTimeoutSeconds`), so a
+return from the background after more than that starts a new one with no lifecycle code. While
+consent is granted the session is stored (`bvr_sid`), so closing and reopening the app inside the
+timeout keeps it; `reset()` and a withdrawal remove it and the next event starts a new one.
+`bvr.sessionId()` reads the current id. App and web ids are not shared, only the rule.
+
+## Delivery when the app is closed
+
+`backgroundFlush(client, { consent })` is for an OS background task (iOS background fetch or
+processing, an Android headless task, any scheduler that starts the JavaScript runtime without the
+UI). Build the client on the same storage as the app, then:
+
+```ts
+import { backgroundFlush } from "@bivrotha/react-native";
+
+const { sent, pending, consent } = await backgroundFlush(bvr, {
+  consent: async () => readStoredPurposes(), // the app's own consent source: ["analytics", ...]
+  timeoutMs: 20_000, // default; the OS gives a task about 30 s
+});
+```
+
+`consent` is required (a `TypeError` without it). Its answer is applied first, so a withdrawal since
+the events were queued purges the stored queue instead of sending the events (the edge is told by
+the consent write); events queued under a purpose no longer granted are never sent. The send runs
+once with no retry scheduled and stops waiting at `timeoutMs`; what did not leave stays queued for
+the next launch. The result is `{ sent, pending, consent: "granted" | "not_granted" }`: report
+no-data or failure to the OS from `pending`. `attachLifecycle(client, { AppState,
+beginBackgroundTask })` takes a function that starts the OS's "finish this work" window and returns
+the one that ends it, around the flush that runs when the app goes to the background. The OS
+decides when a task runs (about 15 minutes apart at best, never guaranteed): send purchases from
+your server for guaranteed delivery. Full recipe:
+[Mobile background delivery](https://bivrotha.com/docs/recipes/mobile-background-delivery).
+
 ## Personalization
 
 ```ts
@@ -454,6 +520,31 @@ an init option only: there is no environment variable on a device. See
 [Test mode and sandboxes](https://bivrotha.com/docs/guides/test-mode).
 
 ## Compatibility and support
+
+Runs in Expo Go: yes. The package has no native code, so it runs in Expo Go and in development
+builds. The config plugin only affects builds (the privacy manifest); `extra.bivrotha` is readable in
+Expo Go. The MMKV storage adapter needs a development build; the AsyncStorage and SQLite adapters
+work in Expo Go.
+
+Declared ranges (`peerDependencies`, all optional so bare apps and MMKV users get no warning):
+`react-native >=0.70.0`, `expo >=47.0.0`, `react >=18.0.0`,
+`@react-native-async-storage/async-storage >=1.17.0`. Tested versions, from `compat.json` (the
+public mirror's CI installs each Expo SDK, aligns its packages with `npx expo install --fix`,
+type-checks and runs `npx expo export` for iOS and Android, with the New Architecture in each state
+listed; a publish that Metro cannot bundle fails before release):
+
+<!-- compat:begin -->
+| Expo SDK | React Native | New Architecture | Hermes | Expo Go | Development build |
+|---|---|---|---|---|---|
+| 50 | 0.73 | off | yes | yes | yes |
+| 54 | 0.81 | on and off | yes | yes | yes |
+| 56 | 0.85 | on | yes | yes | yes |
+| 57 | 0.86 | on | yes | yes | yes |
+| 58 | 0.88 | on | yes | yes | yes |
+<!-- compat:end -->
+
+`node test/hermes-smoke.mjs` (after a build) runs consent, track and flush with no `crypto`,
+`TextEncoder` or `Intl` global, the floor of a React Native 0.70 Hermes runtime.
 
 - Feature support across every SDK: [SDK support matrix](SUPPORT-MATRIX.md). Every SDK runs the one shared conformance file (`sdk/conformance.json`, `testdata/conformance.json` in this repo): consent gating, batching, scheduled flush and backoff retry (cases tagged `requires: ["timer"]`), remote rules, UUIDv7 ids, purposes. The same cases run against any client with the [conformance kit](https://bivrotha.com/docs/sdk-conformance).
 - Versioning: semver. Before 1.0 a minor release may change the API and says so in `CHANGELOG.md`; see the [stability promise](STABILITY.md).

@@ -319,7 +319,9 @@ it.each(runnable)("conformance: $name", async ({ steps, expect: want, sdks }) =>
       endpoint: "https://e",
       logger: quiet,
       // the shared cases describe the revoke notice; a case written for this SDK means the consent write
-      recordConsent: sdks?.includes("react-native") === true,
+      // (a case that expects nothing sent after a withdrawal means the consent write, not a notice event)
+      recordConsent:
+        sdks?.includes("react-native") === true || !JSON.stringify(want.sent ?? []).includes("revoke"),
       // the failed config read while offline is not part of the shared expectations
       onError: (e) => void (e.kind !== "config" && errors.push(e.kind)),
     });

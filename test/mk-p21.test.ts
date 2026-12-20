@@ -33,7 +33,8 @@ describe("context.timezone (MK-27, conformance contextTimezone)", () => {
   it("a tracked event carries the device time zone", async () => {
     const sent: { events: { context: { timezone?: string } }[] }[] = [];
     const f: typeof fetch = async (_u, init) => {
-      sent.push(unwire(JSON.parse(String(init?.body))));
+      const body = JSON.parse(String(init?.body));
+      if (body.events) sent.push(unwire(body)); // the consent write has no events
       return new Response("{}", { status: 202 });
     };
     const client = new Bivrotha({

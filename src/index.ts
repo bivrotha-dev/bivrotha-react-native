@@ -2689,7 +2689,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
     const e = this.#admit(made);
     if (!e) return;
     const n = await this.#serial(() => this.#queue.push([e], max));
-    if (n >= this.#batchSize()) await this.flush();
+    // #flush, not flush(): the public one also counts what is pending, one more read of the queue index
+    if (n >= this.#batchSize()) await this.#flush();
     else this.#arm();
   }
 

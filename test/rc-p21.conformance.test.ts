@@ -27,6 +27,7 @@ describe("shared conformance suite: recommendationPages", () => {
       const seen: unknown[] = [];
       let n = 0;
       const f: typeof fetch = async (u, init) => {
+        if (String(u).includes("/v1/consent/self")) return new Response("{}", { status: 202 });
         seen.push({
           method: init?.method,
           path: new URL(String(u)).pathname,

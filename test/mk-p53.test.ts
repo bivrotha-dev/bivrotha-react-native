@@ -75,7 +75,7 @@ describe("profile set option (MK-92)", () => {
       fetch: f,
       remoteConfig: false,
     });
-    await client.setConsent("granted");
+    await client.setConsent(["analytics", "personalization"]); // profile reads need the personalization purpose
     await client.profile({ set: "listing_priors" });
     expect(urls.some((u) => new URL(u).searchParams.get("set") === "listing_priors")).toBe(true);
     await expect(client.profile({ set: "No Way" })).rejects.toThrow(RangeError);

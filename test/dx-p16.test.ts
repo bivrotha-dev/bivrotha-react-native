@@ -9,6 +9,7 @@ import {
   type Storage,
   type WireEvent,
 } from "../src/index";
+import { unwire } from "./wire";
 
 const quiet = { error() {}, warn() {}, info() {}, debug() {} };
 const hero: Flag = {
@@ -39,7 +40,9 @@ function edge(config: Record<string, unknown> = {}) {
       events: WireEvent[];
       defaults?: { purposes?: string[] };
     };
-    for (const e of body.events)
+    // a batch hoists what its events share (EV-20): the edge reads each event with the defaults applied
+    for (const e of unwire(body as unknown as Parameters<typeof unwire>[0])
+      .events as unknown as WireEvent[])
       events.push({ ...e, purposes: e.purposes ?? body.defaults?.purposes ?? [] });
     return new Response("{}", { status: 202 });
   };
@@ -99,7 +102,11 @@ describe("purposes and flags (acceptance of DX-44)", () => {
     expect(await client.flag("checkout_v2", { fallback: "off" })).toBe("off");
     await client.flush();
     expect(events.find((e) => e.eventName === "x")?.purposes).toEqual(["PURPOSE_ANALYTICS"]);
-    expect(urls.some((u) => u.includes("/v1/flags"))).toBe(false);
+    // AJ-67 (plan AJ-P29: "Flags marked necessary evaluate without personalisation consent"): the
+    // flag document is read for the operational flags, but it carries no person.
+    expect(
+      urls.filter((u) => u.includes("/v1/flags")).every((u) => !u.includes(client.anonymousId)),
+    ).toBe(true);
     client.destroy();
   });
 

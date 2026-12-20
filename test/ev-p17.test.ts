@@ -20,7 +20,8 @@ const mem = (m = new Map<string, string>()): Storage => ({
 const client = (storage: Storage, consent: "granted" | "unknown") => {
   const sent: WireEvent[] = [];
   const f: typeof fetch = async (_u, init) => {
-    sent.push(...JSON.parse(String(init?.body)).events);
+    // the consent write (PUT /v1/consent/self) goes first and has no events
+    sent.push(...((JSON.parse(String(init?.body)).events as WireEvent[] | undefined) ?? []));
     return new Response("{}", { status: 202 });
   };
   const c = new Bivrotha({ propertyKey: "pk", storage, fetch: f, remoteConfig: false });
