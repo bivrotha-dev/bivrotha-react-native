@@ -986,6 +986,16 @@ const AKEY = "bvr_aid";
 const FKEY = "bvr_fid";
 const PKEY = "bvr_pz";
 const ACKEY = "bvr_acc";
+/**
+ * How often the flag usage counters are sent at most (AJ-75).
+ * @since unreleased
+ */
+export const FLAGS_USAGE_FLUSH_MS = 60_000;
+/**
+ * The most counters one usage request carries.
+ * @since unreleased
+ */
+export const FLAGS_USAGE_MAX_ROWS = 500;
 /** The edge refuses an event older than this (`max_age`); GET /v1/limits `maxBackfillAgeSeconds`. Older than 30 days goes on its backfill lane. */
 const DEFAULT_MAX_AGE_MS = 395 * 24 * 60 * 60 * 1000;
 /** A screen name that holds a UUID or a run of 6+ digits is a resolved path, not a template. */
@@ -1288,6 +1298,9 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
   #bootVariants: Record<string, string> | undefined;
   #env: string | undefined;
   #exposed = new Set<string>();
+  /** Served-variant counts (AJ-75): `flag\0variant` -> n, kept only while analytics is granted. */
+  #usage = new Map<string, number>();
+  #usageTimer: ReturnType<typeof setTimeout> | undefined;
   #groupId: string | undefined;
   #role: string | undefined;
   #cfg: RemoteConfig = {};
@@ -2192,13 +2205,15 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    * this install's session, with the consent checks of `variant()`. Resolves true when it was sent.
    */
   async exposed(key: string, opts: Omit<FlagOpts, "exposure"> = {}): Promise<boolean> {
-    return (await this.#evaluate(key, opts, true)).sent;
+    // the decision was counted when the variant was read: showing it is not a second evaluation
+    return (await this.#evaluate(key, opts, true, false)).sent;
   }
 
   async #evaluate(
     key: string,
     opts: FlagOpts,
     expose: boolean,
+    count = true,
   ): Promise<{ decision: Decision; sent: boolean }> {
     const fallback = opts.fallback ?? "control";
     const none = { decision: { variant: fallback, value: fallback, exposure: false }, sent: false };
@@ -2211,7 +2226,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       this.#report("flags", e);
       return none; // a flag read must never crash the app
     }
-    const out = this.#decideFlag(flags[key], key, opts, expose);
+    const out = this.#decideFlag(flags[key], key, opts, expose, count);
     if (!out) return none;
     if (out.exposure) await this.#track("$exposure", out.exposure);
     return { decision: out.d, sent: out.exposure !== undefined };
@@ -2227,6 +2242,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     key: string,
     opts: FlagOpts,
     expose: boolean,
+    count = true,
   ): { d: Decision; exposure?: Record<string, unknown> } | null {
     if (!flag) return null;
     // A `necessary` flag is operational: it needs no personalization consent (AJ-67). With no id
@@ -2246,6 +2262,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       environment: this.#env,
       now: Date.now(),
     });
+    if (count) this.#countUsage(key, d.variant);
     const by = flag.bucket_by ?? "subject";
     const bucketId = by === "subject" ? subject : opts.bucketId || this.#fid || subject;
     const seen = `${key}\u0000${d.variant}\u0000${bucketId}`;
@@ -2328,6 +2345,44 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     if (fallback === null || fallback === undefined) return v as T;
     const same = Array.isArray(fallback) ? Array.isArray(v) : typeof v === typeof fallback;
     return same ? (v as T) : fallback;
+  }
+
+  /** Counts one served decision; the first count of a minute starts the timer that sends them. */
+  #countUsage(key: string, variant: string): void {
+    if (this.#status !== "granted") return;
+    const k = `${key}\u0000${variant}`;
+    this.#usage.set(k, (this.#usage.get(k) ?? 0) + 1);
+    this.#usageTimer ??= setTimeout(() => void this.flushFlagUsage(), FLAGS_USAGE_FLUSH_MS);
+  }
+
+  /**
+   * Sends the counted flag decisions now (AJ-75): per flag and variant, no person, at most
+   * FLAGS_USAGE_MAX_ROWS rows a request, and only while analytics is granted. Runs at most once a
+   * minute on its own; a failed send drops that batch.
+   */
+  async flushFlagUsage(): Promise<void> {
+    if (this.#usageTimer) clearTimeout(this.#usageTimer);
+    this.#usageTimer = undefined;
+    const rows = [...this.#usage].map(([k, n]) => {
+      const [key = "", variant = ""] = k.split("\u0000");
+      return { key, variant, n };
+    });
+    this.#usage.clear();
+    if (this.#status !== "granted") return;
+    for (let i = 0; i < rows.length; i += FLAGS_USAGE_MAX_ROWS) {
+      try {
+        await this.#fetch(
+          `${this.#base()}${ROUTES.flagsUsage}?k=${encodeURIComponent(this.#o.propertyKey)}`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json", ...this.#visitorHeaders() },
+            body: JSON.stringify({ counts: rows.slice(i, i + FLAGS_USAGE_MAX_ROWS) }),
+          },
+        );
+      } catch (e) {
+        this.#report("flags", e);
+      }
+    }
   }
 
   /** Re-reads the flag document on the next variant() call. */
@@ -2686,6 +2741,33 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
           method: "POST",
           headers: { "content-type": "application/json", ...this.#visitorHeaders() },
           body: JSON.stringify({ ids: ids.slice(0, 100) }),
+        },
+      );
+      if (!res.ok) return failed(res, "messages");
+      return ((await res.json()) as { read?: number }).read ?? 0;
+    },
+    /** Unread messages, for a badge; 0 without consent. */
+    count: async (): Promise<number> => {
+      await this.#init;
+      if (this.#status !== "granted" || !this.feature("messages")) return 0;
+      const j = (await this.#get(
+        `${this.#msgPath()}/count?k=${encodeURIComponent(this.#o.propertyKey)}`,
+      )) as { unread?: number };
+      return j.unread ?? 0;
+    },
+    /**
+     * Records `shown` (stays unread), `clicked` or `dismissed` (both read it); each is counted once per
+     * message and reaches the journey's stats. Returns how many changed.
+     */
+    track: async (ids: string[], outcome: "shown" | "clicked" | "dismissed"): Promise<number> => {
+      await this.#init;
+      if (this.#status !== "granted" || ids.length === 0 || !this.feature("messages")) return 0;
+      const res = await this.#fetch(
+        `${this.#base()}${this.#msgPath()}/read?k=${encodeURIComponent(this.#o.propertyKey)}`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", ...this.#visitorHeaders() },
+          body: JSON.stringify({ ids: ids.slice(0, 100), outcome }),
         },
       );
       if (!res.ok) return failed(res, "messages");

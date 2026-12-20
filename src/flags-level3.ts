@@ -9,8 +9,8 @@
  */
 import type { Condition, Decision, EvalContext, Flag } from "./index";
 
-/** The flags SDK level of this evaluator. */
-export const FLAGS_SDK_LEVEL = 3;
+/** The flags SDK level of this evaluator: 3 plus `prerequisites` and `exclusion` (AJ-74). */
+export const FLAGS_SDK_LEVEL = 4;
 /** Default and floor of `flagsMaxAgeMs`: the HTTP cache already holds a document for 30 s. */
 export const FLAGS_MAX_AGE_MS = 30_000;
 export const FLAGS_MAX_AGE_MIN_MS = 5_000;
@@ -116,6 +116,75 @@ export function evaluateLevel3(
     };
   }
   return base(f, c);
+}
+
+/** A flag that must serve `variant` before another flag's rules run (AJ-74). */
+export interface Prerequisite {
+  flag: string;
+  variant: string;
+}
+/** The slice [lo, hi) of percent of an exclusion group a flag owns (AJ-74). */
+export interface Exclusion {
+  group: string;
+  lo: number;
+  hi: number;
+}
+/** A flag as the edge serves it at level 4: level 3 plus prerequisites and an exclusion range. */
+export type Level4Flag = Level3Flag & {
+  prerequisites?: Prerequisite[] | undefined;
+  exclusion?: Exclusion | undefined;
+};
+/** How many flags deep a chain of prerequisites is followed; a longer chain is not met. */
+export const MAX_PREREQUISITE_DEPTH = 5;
+export type Level4Set =
+  | Record<string, Level4Flag>
+  | ReadonlyMap<string, Level4Flag>
+  | readonly Level4Flag[];
+
+const findFlag = (flags: Level4Set, key: string): Level4Flag | undefined => {
+  if (flags instanceof Map) return flags.get(key);
+  if (Array.isArray(flags)) return (flags as readonly Level4Flag[]).find((f) => f.key === key);
+  return (flags as Record<string, Level4Flag>)[key];
+};
+
+/**
+ * Evaluates the flag `key` of `flags` at level 4 (AJ-74); undefined when it is not there. Each
+ * prerequisite is evaluated for the same context (no exposure of its own) and must serve the listed
+ * variant, else the flag serves its default; a flag with an exclusion range is assigned only when
+ * `bucket("layer", group, bucket id) * 100` is inside [lo, hi). A missing prerequisite or a chain
+ * deeper than MAX_PREREQUISITE_DEPTH is not met. `bucket` is the FNV hash of `index.ts`, passed in
+ * like `base` so this file imports nothing at run time.
+ */
+export function evaluateIn(
+  base: (flag: Flag, ctx: EvalContext) => Decision,
+  bucket: (salt: string, flag: string, subject: string) => number,
+  flags: Level4Set,
+  key: string,
+  ctx: Level3Context,
+): Decision | undefined {
+  const at = (flag: Level4Flag, depth: number): Decision => {
+    const def = () => base({ ...flag, enabled: false }, ctx);
+    if ((flag.min_sdk ?? 0) > FLAGS_SDK_LEVEL) return def();
+    const met = (p: Prerequisite) => {
+      const other = depth < MAX_PREREQUISITE_DEPTH ? findFlag(flags, p.flag) : undefined;
+      return !!other && at(other, depth + 1).variant === p.variant;
+    };
+    if (!(flag.prerequisites ?? []).every(met)) return def();
+    const x = flag.exclusion;
+    if (x) {
+      const by = flag.bucket_by ?? "subject";
+      const id = by.startsWith("group:")
+        ? ctx.groups?.[by.slice(6)]
+        : by === "subject"
+          ? ctx.subject
+          : ctx.bucket_id || ctx.subject;
+      const p = id ? bucket("layer", x.group, id) * 100 : Number.NaN;
+      if (!(p >= x.lo && p < x.hi)) return def();
+    }
+    return evaluateLevel3(base, flag, ctx);
+  };
+  const flag = findFlag(flags, key);
+  return flag ? at(flag, 0) : undefined;
 }
 
 /** The group id and kind a decision of `flag` was bucketed on, for the `$exposure` attributes. */
