@@ -3654,6 +3654,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
    */
   async profile(
     o: {
+      /** Sections to return; `computed.meta` adds `computedMeta` (the type, window and first and last event of each computed trait). */
       include?: string[];
       keys?: string[];
       /** `"display"`: one sentence per value (`reasonText`) and no evidence, safe to show to the person (MK-98). */
