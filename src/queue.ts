@@ -137,6 +137,11 @@ export class Queue {
     }
   }
 
+  /** Events held (queued and not yet answered). */
+  async size(): Promise<number> {
+    return (await this.#index()).n;
+  }
+
   /** Removes the chunk head() returned; a no-op when it was cleared or overflowed meanwhile. */
   async drop(b: Batch): Promise<void> {
     if (b.gen !== this.#gen) return;

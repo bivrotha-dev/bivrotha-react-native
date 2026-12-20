@@ -9,6 +9,9 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 - Paging and blending (RC-50, RC-58): `recommendations` takes `paging`, `cursor` and `mix` (`RecommendMixEntry`); the answer carries `nextCursor` and `mix` (`RecommendMixServed`) and each item its `strategy`. `recommendationPages(q)` yields every page of one ranked list by following `nextCursor`.
 
 - `recommend()` filters document `interactedOnly`, `seenWithinDays` and `purchasedWithinDays` (RC-59); they are sent as given.
+- One client interface (DX-44): `Bivrotha implements BivrothaClient`, the contract the browser and Node clients share (types only, `src/client.gen.ts`). New: `flag(key, opts)` and `flagValue(key, fallback, opts)` (the names of `variant` and `value`), `identify({ accountId }, traits?)` (the traits are the identify event's attributes), `on("consent" | "flags" | "profile", fn)`, `setConsent(purposes)` (a purpose list: exactly these are granted and every other one denied, `[]` is a withdrawal; `recommendations` lets `recommend()` rank without flags), and `flush()` resolves `{ sent, pending }`. The remote config `purposes` map is applied: an event is dropped unless the person granted the purpose its name needs (default `analytics`). The grant is stored under `bvr_pz` as a JSON list (an older `"1"` reads as personalization). Hooks: `@bivrotha/react/client` works with this client (`<BivrothaProvider client={bv}>`). Types `BivrothaClient`, `ClientEvents`, `Purpose`.
+
+- App life-cycle events (EV-48): the client sends `app_installed`, `app_updated`, `app_opened` and `app_backgrounded` by itself after consent (`autoLifecycle: false` turns it off), fills `context.app` and `context.os` from the bundle, and exports `pushReceived` and `pushOpened`; `trackPushOpened` carries `campaign_id`. The config plugin writes `extra.bivrotha.app`.
 - Property scope (EV-76): `identify` and `traits` take `scope: "property"` (the value belongs to this property only), and `profile({ property: "self" })` reads each trait as this property holds it.
 - Per-purpose consent (CS-27): `setConsent({ analytics, personalization, advertising, measurement }, { noticeVersion, region })`, `consentState()`, and the `recordConsent` option. The answer is written with `PUT /v1/consent/self` (public key) before the first batch; every purpose false is `DELETE /v1/consent/self`, not a `consent.revoke` event. Each event carries the purposes granted so far. The string form `setConsent("granted" | "denied")` still works (`{ analytics: true }` or every purpose false); `setPersonalization(on)` is `setConsent({ personalization: on })`. Types `ConsentAnswer`, `ConsentOptions`, `ConsentPurposeName`.
 - `syncConsent()` and the `storedConsent` option (CS-12): `identify()` and `resume()` read the signed-in person's stored consent and apply it; a local denial wins.
@@ -59,6 +62,10 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
   not change; Node ESM (`import("@bivrotha/react-native")`) and bundlers can now take the ES build.
 - Source maps (with sources) for both builds.
 - Push tokens on the profile (IN-31): `setPushToken(client, token, provider, options?)` takes `deviceId`, `platform`, `appId` and `subscribed` (type `PushTokenOptions`); provider `expo` is sent as the relay provider (`$push_token` with `provider: "relay"`, `relay: "expo"`). `setPushSubscribed(client, bool)` switches the registered token off or on, `setPushToken(client, null, ...)` now also switches the last token off, and `trackPushOpened(client, payload)` reports `push_opened` with the message, journey and step ids Bivrotha put in the notification data. The token is kept in `push_tokens` (it is no longer an event row).
+
+### Deprecated
+
+- BV-DEP-0017 to BV-DEP-0023 (removed in 0.8.0): `variant()` (use `flag()`), `value()` (use `flagValue()`), the `consent` and `personalization` getters (use `consentState()`), `setPersonalization(on)` and `setConsent("granted" | "denied")` (use `setConsent(purposes)`), and `identify("id")` (use `identify({ accountId })`). Each warns once per process.
 
 ### Changed
 
