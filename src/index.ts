@@ -777,6 +777,11 @@ export interface RecItem {
     matched?: string[];
     /** `followed_owner`: what the person follows that this item came from. */
     target?: { type: "seller" | "store" | "owner" | "brand" | "category"; id: string };
+    /** The item `itemId` names, ready to show (RC-74): title, image and url are in the request's locale. */
+    anchor?: { id: string; title?: string; image?: string; url?: string };
+    /** What a stated preference or an interest matched on (`brand`, `size`, `category`) and its value (`Nike`). */
+    field?: string;
+    value?: string;
     /** `followed_owner`: the owner of this item that the subject follows. */
     owner?: string;
     /** `back_in_stock` and `price_dropped`: how the person touched the item (the strongest wins). */
