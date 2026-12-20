@@ -17,6 +17,7 @@ function client(flags: Flag[], o: { bootstrap?: Flag[] | Record<string, string> 
   const sent: WireEvent[] = [];
   const urls: string[] = [];
   const f: typeof fetch = async (u, init) => {
+    if (String(u).includes("/v1/consent/self")) return new Response("{}", { status: 202 });
     urls.push(String(u));
     if (String(u).includes("/v1/flags")) return new Response(JSON.stringify({ flags }));
     if (String(u).includes("/v1/sdk-config")) return new Response("{}");

@@ -25,6 +25,7 @@ const memory = (): Storage => {
 async function send(traceparent: (() => string | undefined) | undefined): Promise<WireEvent> {
   const got: WireEvent[] = [];
   const f: typeof fetch = async (u, init) => {
+    if (String(u).includes("/v1/consent/self")) return new Response("{}", { status: 202 });
     if (String(u).includes("/v1/sdk-config")) return new Response("{}");
     got.push(...(JSON.parse(String(init?.body)) as { events: WireEvent[] }).events);
     return new Response("{}", { status: 200 });
