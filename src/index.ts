@@ -694,6 +694,7 @@ export type RecommendReasonCode =
   | "back_in_stock"
   | "price_dropped"
   | "newest"
+  | "recently_updated"
   | "lookalike"
   | "pinned"
   | "candidate"
@@ -715,7 +716,8 @@ export type RecommendField =
   | "stock"
   | "owner"
   | "locale"
-  | "updatedAt";
+  | "updatedAt"
+  | "listedAt";
 
 /** Answered with every item whatever `fields` selects. */
 export type RecommendAlwaysField =
@@ -733,7 +735,7 @@ export interface RecommendRequest {
   slot?: string;
   catalog?: string;
   /** for_you, similar, bought_together, viewed_together, trending, new_for_you, recently_viewed,
-   * popular_in_segment, back_in_stock, price_dropped, popular, newest, lookalike (kebab case accepted). */
+   * popular_in_segment, back_in_stock, price_dropped, popular, newest, recently_updated, lookalike (kebab case accepted). */
   strategy?: string;
   /**
    * Lookalike strategy only: the first request and session (referrer, utm {source, medium,
