@@ -794,7 +794,7 @@ export interface RecItem {
     /** `back_in_stock` and `price_dropped`: how the person touched the item (the strongest wins). */
     interaction?: "offered" | "saved" | "viewed";
     /** The level of the signal behind this item (RC-60): the item itself, its productKey or its cluster. */
-    level?: "item" | "product" | "cluster";
+    level?: "item" | "product" | "cluster" | "group";
   };
   /** The stated preference keys that lifted this item (a preference rule matched). */
   preferences?: string[];
@@ -1333,7 +1333,7 @@ export interface Recommendations {
   /** Paged answers (RC-50): the cursor of the next page (send it as `cursor`); absent on the last page. */
   nextCursor?: string;
   /** The level of the signal behind the first item (RC-60); absent for strategies with no co-signals. */
-  signalLevel?: "item" | "product" | "cluster";
+  signalLevel?: "item" | "product" | "cluster" | "group";
   /** The catalog the answer was read from (RC-28); put it on the item events of its items. */
   catalog?: string;
   /** Blended answers (RC-58): how many items each component served. */
