@@ -3308,6 +3308,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
       property?: string;
       /** Which interests to list: "buy" (default), "sell", "source" or "all". */
       interestContext?: "buy" | "sell" | "source" | "all";
+      /** 0..1: leave out every value held below this confidence now, after decay (PF-121). */
+      minConfidence?: number;
     } = {},
   ): Promise<(Profile & ReadMeta) | null> {
     checkTimeoutMs(o.timeoutMs);
@@ -3318,6 +3320,11 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
       throw new RangeError('profile: interestContext is "buy", "sell", "source" or "all"');
     const q = [`k=${encodeURIComponent(this.#o.propertyKey)}`, "purpose=personalization"];
     if (o.interestContext) q.push(`interestContext=${o.interestContext}`);
+    if (o.minConfidence !== undefined) {
+      if (!(o.minConfidence >= 0 && o.minConfidence <= 1))
+        throw new RangeError("profile: minConfidence is a number 0..1");
+      q.push(`minConfidence=${o.minConfidence}`);
+    }
     if (o.include?.length) q.push(`include=${encodeURIComponent(o.include.join(","))}`);
     if (o.keys?.length) q.push(`keys=${encodeURIComponent(o.keys.join(","))}`);
     if (o.explain) q.push(`explain=${o.explain === "display" ? "display" : "1"}`);
@@ -3345,6 +3352,37 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
   }
 
   /**
+   * The aspects worth asking this user next, ranked by what the answer would add to the profile
+   * (PF-119). Null without personalization consent; `consent: "missing"` answers no questions.
+   * Write the answer with `preferences.set({ aspects: { [key]: value } })`.
+   */
+  async nextQuestions(
+    o: { domain?: string | string[]; set?: string; exclude?: string[]; limit?: number; timeoutMs?: number } = {},
+  ): Promise<(NextQuestions & ReadMeta) | null> {
+    checkTimeoutMs(o.timeoutMs);
+    if (!this.#canPersonalize()) return null;
+    const q = [`k=${encodeURIComponent(this.#o.propertyKey)}`, "purpose=personalization"];
+    const list = (name: string, v: string | string[], max: number) => {
+      const a = Array.isArray(v) ? v : [v];
+      if (a.length > max || a.some((x) => !x || x.includes(",")))
+        throw new RangeError(`nextQuestions: ${name} takes 1..${max} names, no comma`);
+      q.push(`${name}=${encodeURIComponent(a.join(","))}`);
+    };
+    if (o.domain !== undefined) list("domain", o.domain, 50);
+    if (o.set !== undefined) q.push(`set=${encodeURIComponent(o.set)}`);
+    if (o.exclude?.length) list("exclude", o.exclude, 100);
+    if (o.limit !== undefined) {
+      if (!Number.isInteger(o.limit) || o.limit < 1 || o.limit > 20)
+        throw new RangeError("nextQuestions: limit is an integer 1..20");
+      q.push(`limit=${o.limit}`);
+    }
+    const meta: ReadMeta = {};
+    const path = `${ROUTES.profileNextQuestions.replace("{subject}", encodeURIComponent(this.subjectId()))}?${q.join("&")}`;
+    const doc = (await this.#get(path + timeoutQuery(o.timeoutMs), o.timeoutMs, meta)) as NextQuestions;
+    return { ...doc, ...meta };
+  }
+
+  /**
    * The user's stated preferences. A person can always see, set and clear what they told us, so
    * only analytics consent (a stable id) is needed, not personalization. `set` with null clears
    * one key. Null before consent.
@@ -3355,10 +3393,19 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
       this.#prefs("PUT", { values }),
     /**
      * Clears what the person told us (`stated`, the default), or `source`: `inferred`, `network`,
-     * `all`, or a list such as `inferred,network`.
+     * `all`, or a list such as `inferred,network`. `aspect: "<key>"` removes one entry of the
+     * `aspects` preference, back to "let the data decide" (PF-122).
      */
-    clear: (o: { source?: string } = {}): Promise<PreferencesCleared | null> =>
-      this.#prefs<PreferencesCleared>("DELETE", undefined, o.source ? `&source=${encodeURIComponent(o.source)}` : ""),
+    clear: (o: { source?: string; aspect?: string } = {}): Promise<PreferencesCleared | null> =>
+      this.#prefs<PreferencesCleared>(
+        "DELETE",
+        undefined,
+        o.aspect
+          ? `&aspect=${encodeURIComponent(o.aspect)}`
+          : o.source
+            ? `&source=${encodeURIComponent(o.source)}`
+            : "",
+      ),
     /**
      * Adds entries to a list preference without sending the whole list (PF-73). An entry may carry
      * its own `weight`, `expiresAt` and `note`; `ttlDays` is how long a `hidden_items` entry
@@ -3978,3 +4025,26 @@ export {
 export type { KeyValueLike, SqlDatabaseLike, Storage } from "./storage.js";
 export { mmkvStorage, sqliteStorage } from "./storage.js";
 export * from "./group.js";
+
+/** One aspect worth asking the user next (PF-119). */
+export interface NextQuestion {
+  key: string;
+  domain: string;
+  label: string;
+  type: string;
+  /** The allowed answers of an enum aspect; null for the other types. */
+  values: string[] | null;
+  /** What the answer would add to the profile; larger asks first. */
+  score: number;
+  /** The aspects the answer would help fill in, strongest first (at most 5). */
+  unlocks: string[];
+  reason: "unknown" | "low_confidence";
+}
+
+/** What `nextQuestions` returns. */
+export interface NextQuestions {
+  subject: string;
+  known: boolean;
+  consent: "stored" | "assumed" | "missing";
+  questions: NextQuestion[];
+}
