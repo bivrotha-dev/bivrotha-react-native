@@ -7,7 +7,7 @@
 export interface QuotaStop {
   /** accepted_events, activation_calls, dev_activation_calls or dev_accepted_events. */
   meter?: string;
-  /** plan or dev_allowance (spend_cap, property_budget or key_budget for a cap the org set). */
+  /** plan or dev_allowance (spend_cap, property_budget, key_budget or org_sub_limit for a cap the org set). */
   scope?: string;
   limit?: number;
   used?: number;
