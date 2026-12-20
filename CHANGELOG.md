@@ -61,7 +61,7 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Deprecated
 
-- BV-DEP-0016 to BV-DEP-0022 (removed in 0.8.0): `variant()` (use `flag()`), `value()` (use `flagValue()`), the `consent` and `personalization` getters (use `consentState()`), `setPersonalization(on)` and `setConsent("granted" | "denied")` (use `setConsent(purposes)`), and `identify("id")` (use `identify({ accountId })`). Each warns once per process.
+- BV-DEP-0017 to BV-DEP-0023 (removed in 0.8.0): `variant()` (use `flag()`), `value()` (use `flagValue()`), the `consent` and `personalization` getters (use `consentState()`), `setPersonalization(on)` and `setConsent("granted" | "denied")` (use `setConsent(purposes)`), and `identify("id")` (use `identify({ accountId })`). Each warns once per process.
 
 ### Changed
 

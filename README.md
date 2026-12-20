@@ -155,13 +155,13 @@ each warns once per process with its code.
 
 | Deprecated                               | Code        | Use                                        |
 | ---------------------------------------- | ----------- | ------------------------------------------ |
-| `variant(key, opts)`                     | BV-DEP-0016 | `flag(key, opts)`                          |
-| `value(key, fallback, opts)`             | BV-DEP-0017 | `flagValue(key, fallback, opts)`           |
-| `consent`                                | BV-DEP-0018 | `consentState().analytics`                 |
-| `personalization`                        | BV-DEP-0019 | `consentState().personalization`           |
-| `setPersonalization(on)`                 | BV-DEP-0020 | `setConsent(purposes)`                     |
-| `setConsent("granted" \| "denied")`      | BV-DEP-0021 | `setConsent(purposes)`                     |
-| `identify("acct_123")`                   | BV-DEP-0022 | `identify({ accountId: "acct_123" })`      |
+| `variant(key, opts)`                     | BV-DEP-0017 | `flag(key, opts)`                          |
+| `value(key, fallback, opts)`             | BV-DEP-0018 | `flagValue(key, fallback, opts)`           |
+| `consent`                                | BV-DEP-0019 | `consentState().analytics`                 |
+| `personalization`                        | BV-DEP-0020 | `consentState().personalization`           |
+| `setPersonalization(on)`                 | BV-DEP-0021 | `setConsent(purposes)`                     |
+| `setConsent("granted" \| "denied")`      | BV-DEP-0022 | `setConsent(purposes)`                     |
+| `identify("acct_123")`                   | BV-DEP-0023 | `identify({ accountId: "acct_123" })`      |
 
 ## Consent per purpose
 
