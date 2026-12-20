@@ -2421,6 +2421,33 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
       if (!res.ok) return failed(res, "messages");
       return ((await res.json()) as { read?: number }).read ?? 0;
     },
+    /** Unread messages, for a badge; 0 without consent. */
+    count: async (): Promise<number> => {
+      await this.#init;
+      if (this.#status !== "granted" || !this.feature("messages")) return 0;
+      const j = (await this.#get(
+        `${this.#msgPath()}/count?k=${encodeURIComponent(this.#o.propertyKey)}`,
+      )) as { unread?: number };
+      return j.unread ?? 0;
+    },
+    /**
+     * Records `shown` (stays unread), `clicked` or `dismissed` (both read it); each is counted once per
+     * message and reaches the journey's stats. Returns how many changed.
+     */
+    track: async (ids: string[], outcome: "shown" | "clicked" | "dismissed"): Promise<number> => {
+      await this.#init;
+      if (this.#status !== "granted" || ids.length === 0 || !this.feature("messages")) return 0;
+      const res = await this.#fetch(
+        `${this.#base()}${this.#msgPath()}/read?k=${encodeURIComponent(this.#o.propertyKey)}`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", ...this.#visitorHeaders() },
+          body: JSON.stringify({ ids: ids.slice(0, 100), outcome }),
+        },
+      );
+      if (!res.ok) return failed(res, "messages");
+      return ((await res.json()) as { read?: number }).read ?? 0;
+    },
   };
 
   /**
