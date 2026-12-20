@@ -366,6 +366,10 @@ export interface FlagsDocument {
 
 export interface Options {
   propertyKey: string;
+  /** How long `recommendations()` waits unless the call sets `timeoutMs`, in ms. Default 300 (RC-79). */
+  recommendTimeoutMs?: number;
+  /** `true` makes `recommendations()` throw on a 429, a 5xx, a timeout and a network error instead of resolving an empty list. */
+  throwOnError?: boolean;
   /**
    * Flags the server already knows (DX-25), so the first read needs no request: the rule set
    * (evaluated here, with correct `$exposure` events) or a `{ key: variant }` map, served by
@@ -944,10 +948,17 @@ export interface RecommendRequest {
    */
   fields?: Array<RecommendField | RecommendAlwaysField>;
   /**
-   * Edge deadline in ms (20..3000). When the engine is slower the answer is the non-personal list
-   * with `fallback: "deadline"` and `personalized: false`. The app gives up 50 ms after it.
+   * How long this call waits, in ms (20..60000; default `recommendTimeoutMs`, 300). One attempt, no
+   * retry. The request asks the edge to answer 50 ms sooner, so a slow engine gives the non-personal
+   * list with `fallback: "deadline"` and `personalized: false` before the app gives up.
    */
   timeoutMs?: number;
+  /**
+   * `true` throws when the call fails. By default a 429, a 5xx, a timeout and a network error
+   * resolve an empty list with `fallback: "unavailable"` and `error`, and `onError` is told
+   * (kind `recommend`); a 400, 401, 403, 404, 413 or 421 always throws.
+   */
+  throwOnError?: boolean;
 }
 
 /** The recommend response. Send `recId` with recommendation_shown / clicked / converted. */
@@ -957,7 +968,9 @@ export interface Recommendations {
   /** The experiment arm that produced the list, when the slot runs an experiment. */
   variant?: string;
   /** Why the list is not personal: no_subject, no_consent, cold_start, unknown_item, engine_unavailable, empty_catalog, or why the answer is not the slot's own ranking, for example `empty_scope` (the owner holds no items). */
-  fallback?: "empty_scope" | "below_min" | (string & {});
+  fallback?: "empty_scope" | "below_min" | "deadline" | "unavailable" | (string & {});
+  /** With `fallback: "unavailable"`: what failed. `status` 0 is a timeout (`timeout`) or no network (`network_error`). */
+  error?: { status: number; code: string };
   /** The edge's own timing of this call, to subtract from your measured round trip. */
   serverTiming?: ServerTiming;
   /** `topUp`: how many items were added from the fallbacks (each has `fallback: true`). */
@@ -1086,6 +1099,9 @@ function toRecommendations(
 }
 
 export const SDK_VERSION = "0.5.0";
+
+/** recommendations()' own timeout when neither the call nor the client sets one (RC-79). */
+const RECOMMEND_TIMEOUT_MS = 300;
 /** `provenance.sdk` of every event this SDK builds. */
 const SDK_NAME = "bivrotha-react-native";
 const DEFAULT_ENDPOINT = "https://edge.bivrotha.com";
@@ -2587,7 +2603,11 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    * non-personally (trending, then popular).
    */
   async recommendations(q: RecommendRequest = {}): Promise<Recommendations> {
-    checkTimeoutMs(q.timeoutMs);
+    const { timeoutMs, throwOnError, ...rest } = q;
+    const wait = timeoutMs ?? this.#o.recommendTimeoutMs ?? RECOMMEND_TIMEOUT_MS;
+    if (!Number.isInteger(wait) || wait < 20 || wait > 60_000)
+      throw new RangeError("timeoutMs must be an integer from 20 to 60000");
+    const strict = throwOnError ?? this.#o.throwOnError === true;
     await this.#init;
     if (this.#status !== "granted") {
       return { fallback: "no_consent", personalized: false, items: [] };
@@ -2595,35 +2615,66 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     if (!this.feature("recommendations")) {
       return { fallback: "feature_disabled", personalized: false, items: [] };
     }
-    const body: Record<string, unknown> = { ...q };
+    const body: Record<string, unknown> = { ...rest };
     if (this.#personalization) body.subject = this.subjectId();
     for (const k of Object.keys(body)) if (body[k] === undefined) delete body[k];
+    // the edge answers 50 ms before the app gives up, so a slow engine still gives the non-personal list
+    const edgeMs = wait - 50 >= 20 ? Math.min(wait - 50, 5000) : undefined;
     let j: Omit<Recommendations, "items"> & { items?: (RawItem & Record<string, unknown>)[] };
     const mark = { "x-bivrotha-client": `react-native/${SDK_VERSION}` };
     const url = `${this.#base()}${ROUTES.recommend}?k=${encodeURIComponent(this.#o.propertyKey)}`;
     // no subject without a deadline: the answer is the same for everyone, so a GET the edge and the OS
     // may cache (RC-78); with timeoutMs it is a POST (timeoutMs rides in the body)
-    const query = body.subject === undefined && q.timeoutMs === undefined ? recommendQuery(body) : undefined;
+    const query =
+      body.subject === undefined && timeoutMs === undefined ? recommendQuery(body) : undefined;
+    if (query === undefined && edgeMs !== undefined) body.timeoutMs = edgeMs;
     let serverTiming: ReadMeta["serverTiming"];
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const res = await (query === undefined
-        ? this.#fetch(
-            url,
-            {
-              method: "POST",
-              headers: { "content-type": "application/json", ...mark },
-              body: JSON.stringify(body),
-            },
-            0,
-            q.timeoutMs,
-          )
-        : this.#fetch(query ? `${url}&${query}` : url, { method: "GET", headers: mark }));
-      if (!res.ok) return await failed(res, "recommend");
-      serverTiming = readMeta(res).serverTiming;
-      j = (await res.json()) as typeof j;
+      // One attempt, no retry. The race also ends a fetch that ignores its abort signal.
+      const expired = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new BivrothaError(`recommend: no answer within ${wait} ms`, 0, "timeout")),
+          wait,
+        );
+      });
+      const call = async (): Promise<typeof j> => {
+        const abortAt = Math.max(wait - 50, 1);
+        const res = await (query === undefined
+          ? this.#fetch(
+              url,
+              {
+                method: "POST",
+                headers: { "content-type": "application/json", ...mark },
+                body: JSON.stringify(body),
+              },
+              0,
+              abortAt,
+            )
+          : this.#fetch(
+              query ? `${url}&${query}` : url,
+              { method: "GET", headers: mark },
+              0,
+              abortAt,
+            ));
+        if (!res.ok) return await failed(res, "recommend");
+        serverTiming = readMeta(res).serverTiming;
+        return (await res.json()) as typeof j;
+      };
+      const attempt = call();
+      attempt.catch(() => {});
+      j = await Promise.race([attempt, expired]);
     } catch (e) {
       this.#report("recommend", e);
-      throw e;
+      // 400, 401, 403, 404, 413 and 421 are mistakes in the integration: always thrown
+      const status = e instanceof BivrothaError ? e.status : 0;
+      const outage = status === 0 || status === 408 || status === 429 || status >= 500;
+      if (strict || !outage) throw e;
+      const fallbackCode = status === 0 ? "network_error" : `http_${status}`;
+      const code = e instanceof BivrothaError && e.code ? e.code : fallbackCode;
+      return { items: [], fallback: "unavailable", personalized: false, error: { status, code } };
+    } finally {
+      clearTimeout(timer);
     }
     const out = toRecommendations(j);
     if (serverTiming) out.serverTiming = serverTiming;

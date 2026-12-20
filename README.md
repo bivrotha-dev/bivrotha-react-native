@@ -117,7 +117,10 @@ const ranked = await bvr.recommend({ candidateIds: ["l_1", "l_2", "l_3"], limit:
 const recs = await bvr.recommendations({ slot: "home" });
 // recs.recId goes on recommendation_shown / clicked (RecommendationShownProps: itemIds in the order
 // shown, viewedItemIds in view; RecommendationClickedProps: position); items carry id, score, reason, fields
-// recs.removed: candidates left out ({ id, reason }); failures throw BivrothaError (.status, .code)
+// recs.removed: candidates left out ({ id, reason }). One attempt (300 ms, `recommendTimeoutMs` or the
+// call's `timeoutMs`), never retried: a 429, a 5xx, a timeout or no network resolve an empty list with
+// `fallback: "unavailable"` and `error` (and `onError`); a 400, 401, 403, 404, 413 or 421 throws
+// BivrothaError (.status, .code). `throwOnError: true` makes every failure throw.
 // lookalike / lookalikeScore send the visitor token (setVisitorToken) as X-Bivrotha-Visitor
 ```
 

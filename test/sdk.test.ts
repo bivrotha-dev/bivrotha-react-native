@@ -568,7 +568,8 @@ it.each((whole as unknown as { recommend: { cases: LookalikeCase[] } }).recommen
       seen.push({
         method: init?.method,
         path: new URL(String(u)).pathname,
-        body: JSON.parse(String(init?.body)),
+        // RC-77: the SDK adds its own deadline to the body; the shared cases compare the rest
+        body: (({ timeoutMs: _t, ...b }) => b)(JSON.parse(String(init?.body))),
       });
       return new Response(JSON.stringify(c.response ?? {}));
     };
@@ -620,6 +621,70 @@ it.each(
   expect(r.recId).toBe(want.recId);
   expect(r.items.map((i) => i.id)).toEqual(want.items.map((i) => i.id));
   expect(seen).toEqual([c.request]);
+});
+
+// RC-79: one rule for failures. One attempt; 429, 5xx, timeout and network failure resolve an empty
+// list with fallback "unavailable"; 400, 401, 403, 404, 413 and 421 throw; throwOnError throws all.
+type FailureCase = {
+  name: string;
+  call: {
+    op: "recommend";
+    body: Record<string, unknown>;
+    options?: { throwOnError?: boolean; clientThrowOnError?: boolean };
+  };
+  request: { method: string; path: string; body: unknown };
+  response: { status?: number; body?: unknown; networkError?: boolean; hang?: boolean };
+  result?: Record<string, unknown>;
+  error?: { status: number; code: string };
+  sentTimeoutMs?: number;
+};
+it.each(
+  (whole as unknown as { recommendFailure: { cases: FailureCase[] } }).recommendFailure.cases,
+)("conformance recommendFailure: $name", async (c) => {
+  const seen: { method?: string | undefined; path: string; body: Record<string, unknown> }[] = [];
+  const r = c.response;
+  const f: typeof fetch = async (u, init) => {
+    seen.push({
+      method: init?.method,
+      path: new URL(String(u)).pathname,
+      body: JSON.parse(String(init?.body)),
+    });
+    if (r.networkError) throw new TypeError("network request failed");
+    if (r.hang) return new Promise<Response>(() => {});
+    return new Response(JSON.stringify(r.body ?? {}), { status: r.status ?? 200 });
+  };
+  const bv = new Bivrotha({
+    propertyKey: "pk",
+    storage: mem(),
+    fetch: f,
+    endpoint: "https://e",
+    remoteConfig: false,
+    logger: quiet,
+    ...(c.call.options?.clientThrowOnError ? { throwOnError: true } : {}),
+  });
+  await bv.setConsent("granted");
+  await bv.setPersonalization(true);
+  const { subject: _s, ...body } = c.call.body;
+  const o = c.call.options?.throwOnError;
+  const run = () =>
+    bv.recommendations({ ...body, ...(o === undefined ? {} : { throwOnError: o }) } as never);
+  if (c.error) {
+    await expect(run()).rejects.toMatchObject(c.error);
+  } else {
+    const got = (await run()) as unknown as Record<string, unknown>;
+    const want = c.result as Record<string, unknown>;
+    for (const [k, v] of Object.entries(want)) expect(got[k], k).toEqual(v);
+  }
+  expect(seen).toHaveLength(1);
+  const { timeoutMs, ...sent } = seen[0]?.body ?? {};
+  // the app sends its own subject (the anonymous id); the shared body names the one a server sends
+  const { subject: _x, ...wantBody } = c.request.body as Record<string, unknown>;
+  const { subject: _y, ...gotBody } = sent;
+  expect({ method: seen[0]?.method, path: seen[0]?.path, body: gotBody }).toEqual({
+    ...c.request,
+    body: wantBody,
+  });
+  if (c.sentTimeoutMs !== undefined) expect(timeoutMs).toBe(c.sentTimeoutMs);
 });
 
 // ---- DX-45: scheduled flush, backoff retry, request timeout, connectivity ----
@@ -1278,7 +1343,7 @@ describe("queue storage", () => {
     expect(s.m.has("bvr_q:0")).toBe(false);
   });
 
-  it("a failed features or recommend read is reported to onError and still thrown", async () => {
+  it("a failed features read is reported and thrown; a failed recommend is reported and resolves empty", async () => {
     const errors: SdkError[] = [];
     const c = new Bivrotha({
       propertyKey: "pk",
@@ -1291,9 +1356,15 @@ describe("queue storage", () => {
     await c.setConsent("granted");
     await c.setPersonalization(true);
     await expect(c.features(["affinity:*"])).rejects.toBeDefined();
-    await expect(c.recommendations()).rejects.toBeDefined();
-    await expect(c.recommend({ candidateIds: ["a"] })).rejects.toBeDefined();
+    expect(await c.recommendations()).toMatchObject({
+      items: [],
+      fallback: "unavailable",
+      personalized: false,
+      error: { status: 0, code: "network_error" },
+    });
+    expect(await c.recommend({ candidateIds: ["a"] })).toEqual([]);
     expect(errors.map((x) => x.kind)).toEqual(["features", "recommend", "recommend"]);
+    await expect(c.recommendations({ throwOnError: true })).rejects.toBeDefined();
   });
 
   it("an event over maxEventBytes is dropped at track() and reported as too_large", async () => {

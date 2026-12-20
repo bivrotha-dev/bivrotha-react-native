@@ -201,6 +201,7 @@ describe("personalization surface", () => {
       { id: "a", score: 0 },
     ]);
     expect(e.calls.at(-1)?.body).toEqual({
+      timeoutMs: 250,
       subject: c.anonymousId,
       candidateIds: ["a", "b"],
       limit: 2,
