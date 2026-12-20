@@ -781,7 +781,13 @@ export interface RecItem {
   source?: "first_party" | "profile_interests" | "catalog";
   asOf?: string;
   /** Catalog fields as returned (title, url, image, price, currency, ...), when any. */
-  fields?: Record<string, unknown>;
+  fields?: Record<string, unknown> & {
+    /** The item's usual price in its currency, as sent or computed (with `fields: ["referencePrice"]`). */
+    referencePrice?: number;
+    /** price / referencePrice; below 1 is under the usual price (with `fields: ["priceVsReference"]`). */
+    priceVsReference?: number;
+    productKey?: string;
+  };
 }
 
 /** A strategy `fallbacks` may name: none reads the person's own data. */
@@ -908,8 +914,47 @@ export type RecommendField =
   | "color"
   | "material"
   | "department"
-  | "gender";
+  | "gender"
+  | "productKey"
+  | "referencePrice"
+  | "priceVsReference";
 
+/** The bounds of a rule `range`: at least one; numbers, or times (RFC 3339 text or unix seconds) on createdAt, updatedAt and restockedAt. */
+export interface RecommendRuleRange {
+  gte?: number | string;
+  gt?: number | string;
+  lte?: number | string;
+  lt?: number | string;
+}
+
+/** A boost or bury entry: `value`, `values`, `range` or `decay` on `field` (or `preference`, naming a stated list), with a `weight`. */
+export interface RecommendRule {
+  field: string;
+  value?: string;
+  values?: string[];
+  range?: RecommendRuleRange;
+  /** createdAt, updatedAt or restockedAt: a half-life from `1h` to `365d` (units h, d, w). */
+  decay?: string;
+  /** With price, previousPrice or referencePrice: ISO 4217; other currencies never match. */
+  currency?: string;
+  preference?: string;
+  weight?: number;
+  op?: "eq" | "lt" | "gt";
+}
+
+/** The `rules` of a recommend request. */
+export interface RecommendRules {
+  pin?: string[];
+  boost?: RecommendRule[];
+  bury?: RecommendRule[];
+  diversity?: { field: string; max: number };
+  /** How much the price and condition the person tends to pick lift an item (0 to 1; defaults 0.4 and 0.2; 0 turns a part off). */
+  affinity?: { price?: number; condition?: number };
+  /** The weight of the stated brand and size (0 to 5, default 0.5); `perField` lifts brand and size separately. */
+  statedPreference?: { weight?: number; perField?: boolean };
+  /** `false` keeps the network's interests out of the ranking. Sending `rules` replaces the slot's rules, so repeat it. */
+  networkInterests?: boolean;
+}
 /** Answered with every item whatever `fields` selects. */
 export type RecommendAlwaysField =
   | "id"
@@ -1040,7 +1085,7 @@ export interface RecommendRequest {
   /** Sent as-is: see docs/recommendations.md, "Every filter, and how it matches" (`knownOnly` drops ids the catalog does not hold; `interactedOnly`, `seenWithinDays` and `purchasedWithinDays` choose whose history counts). */
   filters?: RecommendFilters | Record<string, unknown>;
   /** pin, boost, bury, diversity, affinity {price, condition}, statedPreference {weight, perField}, networkInterests; a boost or bury entry is `{field, value, weight}` (or `values`, `range`, `decay`) or, naming a stated list, `{preference, field, weight}`. */
-  rules?: Record<string, unknown>;
+  rules?: RecommendRules | Record<string, unknown>;
   /**
    * Re-rank mode (needs `candidateIds` or `candidates`): blend your order with the personal ranking,
    * `(1 - w) * caller + w * personal`. 0 keeps your order (by `candidates[].score`, else by position),
