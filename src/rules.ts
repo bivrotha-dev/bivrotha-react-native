@@ -23,6 +23,12 @@ export interface SdkStatus {
 
 /** Per-property document served by `GET /v1/sdk-config?k=` and edited via `PUT /api/v1/sdk-config`. */
 export interface RemoteConfig {
+  /**
+   * The region policy of the caller, added by the edge per request (read-only: a saved document with
+   * it is refused, 422 consent_is_derived). country, subdivision, policyRegion, mode (opt_in|opt_out),
+   * defaultPurposes, honorGpc, gpcRemoves, honorDnt, dntRemoves. This SDK stays fail-closed: it does not apply it.
+   */
+  consent?: Record<string, unknown>;
   /** Kill switch: false stops all collection for the property. */
   enabled?: boolean;
   /** Events never sent (kill switch per event). Supports `*` globs. */
