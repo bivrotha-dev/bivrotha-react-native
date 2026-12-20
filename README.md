@@ -459,12 +459,17 @@ exported symbol has no release.
 | `FlagOpts` | `preferences` | 0.5.0 |
 | `FlagOpts` | `bucketId` | 0.5.0 |
 | `FlagOpts` | `fallback` | 0.3.0 |
+| `GroupClientOptions` | `token` | ? |
+| `GroupClientOptions` | `group` | ? |
+| `GroupClientOptions` | `host` | ? |
+| `GroupClientOptions` | `fetch` | ? |
 | `Options` | `propertyKey` | 0.1.0 |
 | `Options` | `recommendTimeoutMs` | unreleased |
 | `Options` | `throwOnError` | unreleased |
 | `Options` | `bootstrap` | unreleased |
 | `Options` | `groupId` | 0.5.0 |
 | `Options` | `groups` | unreleased |
+| `Options` | `groupToken` | ? |
 | `Options` | `actor` | 0.5.0 |
 | `Options` | `schemaVersions` | 0.5.0 |
 | `Options` | `visitorToken` | 0.3.0 |
@@ -488,6 +493,7 @@ exported symbol has no release.
 | `Options` | `sessionId` | 0.5.0 |
 | `Options` | `role` | unreleased |
 | `Options` | `host` | 0.5.0 |
+| `Options` | `autoLifecycle` | ? |
 | `Options` | `debug` | 0.5.0 |
 | `Options` | `logger` | 0.5.0 |
 | `Options` | `beforeSend` | 0.5.0 |
@@ -501,6 +507,7 @@ exported symbol has no release.
 | `Options` | `now` | 0.1.0 |
 | `Options` | `maxAccountsPerDevice` | 0.3.0 |
 | `Options` | `traceparent` | 0.5.0 |
+| `Options` | `propagateTrace` | ? |
 | `Options` | `consent` | 0.5.0 |
 | `Options` | `personalization` | 0.3.0 |
 | `Options` | `recordConsent` | unreleased |
