@@ -23,7 +23,11 @@ export const MAX_QUOTA_REST_MS = 2 ** 31 - 1;
 export const MIN_QUOTA_REST_MS = 60_000;
 
 /** The quota stop an error carries, or undefined when it is not a `429 quota_exceeded`. */
-export function quotaStopOf(err: { status?: number; code?: string; body?: unknown }): QuotaStop | undefined {
+export function quotaStopOf(err: {
+  status?: number;
+  code?: string;
+  body?: unknown;
+}): QuotaStop | undefined {
   if (err.status !== 429 || err.code !== "quota_exceeded") return undefined;
   const b = (err.body && typeof err.body === "object" ? err.body : {}) as Record<string, unknown>;
   const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);

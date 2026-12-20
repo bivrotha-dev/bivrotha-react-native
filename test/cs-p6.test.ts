@@ -11,7 +11,13 @@ const mem = (m = new Map<string, string>()): Storage & { m: Map<string, string> 
 });
 const quiet = { error() {}, warn() {}, info() {}, debug() {} };
 
-type Call = { method: string; path: string; query: URLSearchParams; headers: Record<string, string>; body: any };
+type Call = {
+  method: string;
+  path: string;
+  query: URLSearchParams;
+  headers: Record<string, string>;
+  body: any;
+};
 
 /** A fake edge that records every call in order; `answer` may replace an answer. */
 function edge(answer: (c: Call) => Response | undefined = () => undefined) {
@@ -99,11 +105,18 @@ describe("per-purpose consent (CS-27)", () => {
     expect(e.self().at(-1)?.method).toBe("PUT");
     expect(e.self().at(-1)?.body.purposes).toEqual({ personalization: false });
     expect(c.consent).toBe("granted");
-    await c.setConsent({ analytics: false, personalization: false, advertising: false, measurement: false });
+    await c.setConsent({
+      analytics: false,
+      personalization: false,
+      advertising: false,
+      measurement: false,
+    });
     expect(e.self().at(-1)).toMatchObject({ method: "DELETE", body: { subject: c.anonymousId } });
     expect([...s.m.keys()]).toEqual([]); // queue, ids and the config cache are gone
     expect(c.consent).toBe("denied");
-    const names = e.batches().flatMap((b) => (b.body.events as WireEvent[]).map((x) => x.eventName));
+    const names = e
+      .batches()
+      .flatMap((b) => (b.body.events as WireEvent[]).map((x) => x.eventName));
     expect(names).not.toContain("consent.revoke");
     c.destroy();
   });
@@ -155,7 +168,9 @@ describe("per-purpose consent (CS-27)", () => {
 
   it("a write that fails offline is repeated before the batch, once the edge answers", async () => {
     let down = true;
-    const e = edge((c) => (down && c.path === "/v1/consent/self" ? new Response("", { status: 503 }) : undefined));
+    const e = edge((c) =>
+      down && c.path === "/v1/consent/self" ? new Response("", { status: 503 }) : undefined,
+    );
     const c = client(e, { retry: { baseDelayMs: 1, maxDelayMs: 2 } });
     await c.setConsent({ analytics: true });
     await c.track("a");
@@ -173,9 +188,16 @@ describe("per-purpose consent (CS-27)", () => {
     await c.setConsent({ analytics: true });
     await c.track("a");
     await c.flush();
-    await c.setConsent({ analytics: false, personalization: false, advertising: false, measurement: false });
+    await c.setConsent({
+      analytics: false,
+      personalization: false,
+      advertising: false,
+      measurement: false,
+    });
     expect(e.self()).toHaveLength(0);
-    const names = e.batches().flatMap((b) => (b.body.events as WireEvent[]).map((x) => x.eventName));
+    const names = e
+      .batches()
+      .flatMap((b) => (b.body.events as WireEvent[]).map((x) => x.eventName));
     expect(names).toContain("consent.revoke");
     c.destroy();
   });
@@ -197,7 +219,9 @@ describe("stored consent (CS-12)", () => {
     c.path.startsWith("/v1/profiles/") ? new Response(JSON.stringify({ consent })) : undefined;
 
   it("syncConsent applies what the document grants; nothing is written back", async () => {
-    const e = edge(doc({ purposes: ["analytics", "personalization_site"], denied: ["advertising"] }));
+    const e = edge(
+      doc({ purposes: ["analytics", "personalization_site"], denied: ["advertising"] }),
+    );
     const c = client(e, { visitorToken: "tok" });
     await c.syncConsent();
     const read = e.calls.find((x) => x.path.startsWith("/v1/profiles/"));
@@ -230,7 +254,9 @@ describe("stored consent (CS-12)", () => {
   });
 
   it("a document that cannot be read leaves what was known", async () => {
-    const e = edge((c) => (c.path.startsWith("/v1/profiles/") ? new Response("", { status: 503 }) : undefined));
+    const e = edge((c) =>
+      c.path.startsWith("/v1/profiles/") ? new Response("", { status: 503 }) : undefined,
+    );
     const c = client(e);
     await c.setConsent({ analytics: true });
     await c.syncConsent();
@@ -244,7 +270,9 @@ describe("stored consent (CS-12)", () => {
     await c.identify("u9"); // held in memory while consent is unknown, sent once the document grants
     expect(c.consent).toBe("granted");
     await c.flush();
-    const names = e.batches().flatMap((b) => (b.body.events as WireEvent[]).map((x) => x.eventName));
+    const names = e
+      .batches()
+      .flatMap((b) => (b.body.events as WireEvent[]).map((x) => x.eventName));
     expect(names).toContain("identify");
     expect(e.self()).toHaveLength(0);
     c.destroy();

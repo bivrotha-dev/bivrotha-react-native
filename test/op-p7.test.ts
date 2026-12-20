@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { MAX_QUOTA_REST_MS, MIN_QUOTA_REST_MS, quotaLine, quotaRestMs, quotaStopOf } from "../src/quota";
+import {
+  MAX_QUOTA_REST_MS,
+  MIN_QUOTA_REST_MS,
+  quotaLine,
+  quotaRestMs,
+  quotaStopOf,
+} from "../src/quota";
 
 const body = {
   error: "quota_exceeded",
@@ -31,7 +37,9 @@ describe("quota_exceeded", () => {
   it("rests until resetsAt, within what a timer holds", () => {
     const stop = quotaStopOf({ status: 429, code: "quota_exceeded", body }) ?? {};
     const now = Date.parse("2026-12-19T12:00:00Z");
-    expect(quotaRestMs(stop, now)).toBe(Math.min(Date.parse("2027-01-01T00:00:00Z") - now, MAX_QUOTA_REST_MS));
+    expect(quotaRestMs(stop, now)).toBe(
+      Math.min(Date.parse("2027-01-01T00:00:00Z") - now, MAX_QUOTA_REST_MS),
+    );
     expect(quotaRestMs(stop, Date.parse("2026-12-31T23:59:59Z"))).toBe(MIN_QUOTA_REST_MS);
     expect(quotaRestMs({}, now)).toBe(MIN_QUOTA_REST_MS);
     expect(quotaRestMs({ resetsAt: "2099-01-01T00:00:00Z" }, now)).toBe(MAX_QUOTA_REST_MS);

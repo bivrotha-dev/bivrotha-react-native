@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Bivrotha, type Flag, FLAGS_USAGE_FLUSH_MS, FLAGS_USAGE_MAX_ROWS } from "../src/index";
+import { Bivrotha, FLAGS_USAGE_FLUSH_MS, FLAGS_USAGE_MAX_ROWS, type Flag } from "../src/index";
 
 const flag: Flag = {
   key: "usage_me",

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import vectors from "../../flags-v2-vectors.json" with { type: "json" };
-import { type Decision, type EvalContext, evaluateWith, type Flag } from "../src/index";
 import {
   evaluateLevel3,
   FLAGS_SDK_LEVEL,
@@ -10,6 +9,7 @@ import {
   matchesLevel3,
   parseSemver,
 } from "../src/flags-level3";
+import { type Decision, type EvalContext, evaluateWith, type Flag } from "../src/index";
 
 type Case = { name: string; flag: string; ctx: Level3Context; expect: Decision };
 const v4 = (vectors as unknown as { v4: { flags: Flag[]; cases: Case[] } }).v4;

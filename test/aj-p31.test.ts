@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import vectors from "../../flags-v2-vectors.json" with { type: "json" };
-import { bucket, type Decision, evaluateWith, type Flag } from "../src/index";
 import { evaluateIn, type Level3Context, type Level4Flag } from "../src/flags-level3";
+import { bucket, type Decision, evaluateWith, type Flag } from "../src/index";
 
 type Case = { name: string; flag: string; ctx: Level3Context; expect: Decision };
 const v5 = (vectors as unknown as { v5: { flags: Level4Flag[]; cases: Case[] } }).v5;

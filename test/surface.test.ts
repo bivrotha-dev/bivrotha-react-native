@@ -433,7 +433,10 @@ describe("expo config plugin", () => {
     expect(ios.extra.bivrotha).toEqual({
       app: { name: "Shop", version: "2.4.1", build: "311", namespace: "com.example.shop" },
     });
-    const android = plugin({ version: "2.4.1", android: { versionCode: 42, package: "com.example.shop" } });
+    const android = plugin({
+      version: "2.4.1",
+      android: { versionCode: 42, package: "com.example.shop" },
+    });
     expect(android.extra.bivrotha).toEqual({
       app: { version: "2.4.1", build: "42", namespace: "com.example.shop" },
     });

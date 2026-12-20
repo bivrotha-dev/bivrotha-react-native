@@ -159,7 +159,9 @@ describe("app life-cycle events (EV-48, conformance appLifecycle)", () => {
     own.state.change?.("active");
     await tick();
     await c.flush();
-    const cold = shape(sent).filter(([n, a]) => n === "app_opened" && (a as { cold?: boolean }).cold);
+    const cold = shape(sent).filter(
+      ([n, a]) => n === "app_opened" && (a as { cold?: boolean }).cold,
+    );
     expect(cold).toHaveLength(1);
     expect(sent.filter((e) => e.eventName === "app_backgrounded")).toHaveLength(1);
   });

@@ -1,10 +1,3 @@
-import {
-  checkTimeoutMs,
-  type ReadMeta,
-  readMeta,
-  type ServerTiming,
-  timeoutQuery,
-} from "./deadline.js";
 import { APP_HEADER, appId as hostAppId } from "./app-id.js";
 import { APP_TOKEN_HEADER, type AppAttestor, AppTokens, isAppTokenRoute } from "./app-token.js";
 import { hostFrom, loadAppVersion, loadNative, startAutoLifecycle } from "./auto-lifecycle.js";
@@ -22,15 +15,20 @@ import {
   type PendingConsent,
   type Purpose,
   type PurposeStatus,
-  selfBody,
   type StoredConsent,
+  selfBody,
   storedExtras,
   storedStatus,
   wirePurposes,
 } from "./consent.js";
+import {
+  checkTimeoutMs,
+  type ReadMeta,
+  readMeta,
+  type ServerTiming,
+  timeoutQuery,
+} from "./deadline.js";
 import { warnDeprecated } from "./deprecation.js";
-import { createFirstPartyHandoff } from "./first-party.js";
-import type { ClientLike } from "./lifecycle.js";
 import type {
   LookalikeResponse,
   LookalikeScoreResponse,
@@ -38,8 +36,13 @@ import type {
   PreferencesCleared,
   Profile,
 } from "./edge-types.gen.js";
+import { createFirstPartyHandoff } from "./first-party.js";
+import { type GroupClient, groupClient } from "./group.js";
+import type { ClientLike } from "./lifecycle.js";
 import { type Batch, byteLength, Queue } from "./queue.js";
+import { MAX_QUOTA_REST_MS, MIN_QUOTA_REST_MS, quotaStopOf } from "./quota.js";
 import { recommendQuery } from "./recommend-query.js";
+import { opOf, type RequestInfo, type ResponseInfo, sentIds } from "./request-hooks.js";
 import { REGIONS, ROUTES } from "./routes.gen.js";
 import {
   globMatch,
@@ -52,13 +55,11 @@ import {
   sdkVersionNotice,
   versionKilled,
 } from "./rules.js";
-import { MAX_QUOTA_REST_MS, MIN_QUOTA_REST_MS, quotaStopOf } from "./quota.js";
-import { type GroupClient, groupClient } from "./group.js";
-import { opOf, type RequestInfo, type ResponseInfo, sentIds } from "./request-hooks.js";
 import type { Storage } from "./storage.js";
 import { eventTraceparent } from "./trace.js";
 
 export type { RequestInfo, ResponseInfo } from "./request-hooks.js";
+
 /** POST /v1/subscriptions (IN-21). */
 const SUBSCRIPTIONS_ROUTE = "/v1/subscriptions";
 
@@ -68,13 +69,14 @@ const SUBSCRIPTIONS_ROUTE = "/v1/subscriptions";
 export type { ReadMeta, ServerTiming } from "./deadline.js";
 export type ConsentStatus = "granted" | "denied" | "unknown";
 export type { BivrothaClient } from "./client.gen.js";
-export type { Purpose } from "./consent.js";
 export type {
   ConsentAnswer,
   ConsentOptions,
   ConsentPurposeName,
+  Purpose,
   StoredConsent,
 } from "./consent.js";
+
 /** PUT and DELETE: a device records its own person's answer with the public key (CS-27). */
 const CONSENT_SELF = "/v1/consent/self";
 /** `status()`: `wrong_region` once the edge refused the property as pinned to another region. */
@@ -1253,7 +1255,8 @@ type RawItem = {
 };
 
 export function toRecItem(raw: RawItem & Record<string, unknown>): RecItem | null {
-  const { id, itemId, score, relevance, scores, reason, preferences, fallback, strategy, ...rest } = raw;
+  const { id, itemId, score, relevance, scores, reason, preferences, fallback, strategy, ...rest } =
+    raw;
   const key = id ?? itemId;
   if (typeof key !== "string") return null;
   const out: RecItem = { id: key, score: score ?? 0 }; // protojson omits zero doubles
@@ -1580,7 +1583,10 @@ async function failed(res: Response, what: string): Promise<never> {
 }
 
 /** The purposes other than analytics, all unknown. */
-const unknownPurposes = (): Record<"advertising" | "measurement" | "personalization", PurposeStatus> => ({
+const unknownPurposes = (): Record<
+  "advertising" | "measurement" | "personalization",
+  PurposeStatus
+> => ({
   advertising: "unknown",
   measurement: "unknown",
   personalization: "unknown",
@@ -1923,13 +1929,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
     options: ConsentOptions = {},
   ): Promise<void> {
     if (typeof arg === "string") {
-      warnDeprecated(
-        "BV-DEP-0022",
-        "setConsent(status)",
-        "0.6.0",
-        "0.8.0",
-        "setConsent(purposes)",
-      );
+      warnDeprecated("BV-DEP-0022", "setConsent(status)", "0.6.0", "0.8.0", "setConsent(purposes)");
       return this.#applyConsent(arg, legacyAnswer(arg), options, true);
     }
     if (Array.isArray(arg)) {
@@ -2836,22 +2836,17 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
     const seen = `${key}\u0000${d.variant}\u0000${bucketId}`;
     // a necessary flag's exposure still needs analytics consent (the SDK's consent status)
     let exposure: Record<string, unknown> | undefined;
-    if (
-      expose &&
-      d.exposure &&
-      subject &&
-      this.#status === "granted" &&
-      !this.#exposed.has(seen)
-    ) {
+    if (expose && d.exposure && subject && this.#status === "granted" && !this.#exposed.has(seen)) {
       this.#exposed.add(seen);
       exposure = {
         flag: key,
         variant: d.variant,
         ...(d.rule_id !== undefined && { rule_id: d.rule_id }),
-        ...(by.startsWith("group:") && !!bucketId && {
-          group_kind: by.slice(6),
-          group_id: bucketId,
-        }),
+        ...(by.startsWith("group:") &&
+          !!bucketId && {
+            group_kind: by.slice(6),
+            group_id: bucketId,
+          }),
       };
     }
     return exposure ? { d, exposure } : { d };
@@ -2931,11 +2926,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
     opts?: Omit<FlagOpts, "fallback">,
   ): Promise<FlagValue<K>>;
   flagValue<T>(key: UndeclaredFlagKey, fallback: T, opts?: Omit<FlagOpts, "fallback">): Promise<T>;
-  async flagValue<T>(
-    key: string,
-    fallback: T,
-    opts: Omit<FlagOpts, "fallback"> = {},
-  ): Promise<T> {
+  async flagValue<T>(key: string, fallback: T, opts: Omit<FlagOpts, "fallback"> = {}): Promise<T> {
     const miss = "\u0000miss";
     const d = await this.decision(key, { ...opts, fallback: miss });
     const v = d.variant === miss ? undefined : d.value;
@@ -3239,7 +3230,11 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
     } = {},
   ): Promise<LookalikeScoreResponse> {
     if (!seed) throw new Error("lookalikeScore: seed is required");
-    return this.#postJson<LookalikeScoreResponse>(ROUTES.lookalikeScore, { seed, ...o }, "lookalikeScore");
+    return this.#postJson<LookalikeScoreResponse>(
+      ROUTES.lookalikeScore,
+      { seed, ...o },
+      "lookalikeScore",
+    );
   }
 
   async #postJson<T>(
@@ -3316,7 +3311,10 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
     if (!this.#canPersonalize()) return null;
     if (o.scope !== undefined && o.scope !== "merged" && o.scope !== "property")
       throw new RangeError('profile: scope is "merged" or "property"');
-    if (o.interestContext !== undefined && !["buy", "sell", "source", "all"].includes(o.interestContext))
+    if (
+      o.interestContext !== undefined &&
+      !["buy", "sell", "source", "all"].includes(o.interestContext)
+    )
       throw new RangeError('profile: interestContext is "buy", "sell", "source" or "all"');
     const q = [`k=${encodeURIComponent(this.#o.propertyKey)}`, "purpose=personalization"];
     if (o.interestContext) q.push(`interestContext=${o.interestContext}`);
@@ -3357,7 +3355,13 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
    * Write the answer with `preferences.set({ aspects: { [key]: value } })`.
    */
   async nextQuestions(
-    o: { domain?: string | string[]; set?: string; exclude?: string[]; limit?: number; timeoutMs?: number } = {},
+    o: {
+      domain?: string | string[];
+      set?: string;
+      exclude?: string[];
+      limit?: number;
+      timeoutMs?: number;
+    } = {},
   ): Promise<(NextQuestions & ReadMeta) | null> {
     checkTimeoutMs(o.timeoutMs);
     if (!this.#canPersonalize()) return null;
@@ -3378,7 +3382,11 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
     }
     const meta: ReadMeta = {};
     const path = `${ROUTES.profileNextQuestions.replace("{subject}", encodeURIComponent(this.subjectId()))}?${q.join("&")}`;
-    const doc = (await this.#get(path + timeoutQuery(o.timeoutMs), o.timeoutMs, meta)) as NextQuestions;
+    const doc = (await this.#get(
+      path + timeoutQuery(o.timeoutMs),
+      o.timeoutMs,
+      meta,
+    )) as NextQuestions;
     return { ...doc, ...meta };
   }
 
@@ -3468,7 +3476,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
    */
   readonly wearers = {
     list: async (): Promise<Wearer[]> =>
-      (((await this.#wearer("GET")) as { wearers?: Wearer[] } | null)?.wearers ?? []),
+      ((await this.#wearer("GET")) as { wearers?: Wearer[] } | null)?.wearers ?? [],
     set: (id: string, wearer: WearerInput) => this.#wearer("PUT", id, wearer),
     remove: (id: string) => this.#wearer("DELETE", id),
   };
@@ -3995,12 +4003,19 @@ function networkTypeOf(t: string | null | undefined): NetworkType | undefined {
   }
 }
 
+export type { AppAttestation, AppAttestor } from "./app-token.js";
 export type { FirstPartyRedeemed } from "./first-party.js";
 export { createFirstPartyHandoff, FIRST_PARTY_PARAM } from "./first-party.js";
-export type { AppAttestation, AppAttestor } from "./app-token.js";
+export * from "./group.js";
 export type { UseRecommendations } from "./hooks.js";
 export { RecommendationFeed, useRecommendations } from "./hooks.js";
-export type { AppStateLike, ClientLike, LinkingLike, LinkRedeemer, NetInfoLike } from "./lifecycle.js";
+export type {
+  AppStateLike,
+  ClientLike,
+  LinkingLike,
+  LinkRedeemer,
+  NetInfoLike,
+} from "./lifecycle.js";
 export {
   attachLifecycle,
   attributionFromUrl,
@@ -4024,7 +4039,6 @@ export {
 } from "./rules.js";
 export type { KeyValueLike, SqlDatabaseLike, Storage } from "./storage.js";
 export { mmkvStorage, sqliteStorage } from "./storage.js";
-export * from "./group.js";
 
 /** One aspect worth asking the user next (PF-119). */
 export interface NextQuestion {
