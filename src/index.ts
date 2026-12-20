@@ -45,6 +45,7 @@ import {
   versionKilled,
 } from "./rules.js";
 import { MAX_QUOTA_REST_MS, MIN_QUOTA_REST_MS, quotaStopOf } from "./quota.js";
+import { type GroupClient, groupClient } from "./group.js";
 import { opOf, type RequestInfo, type ResponseInfo, sentIds } from "./request-hooks.js";
 import type { Storage } from "./storage.js";
 import { eventTraceparent } from "./trace.js";
@@ -307,6 +308,23 @@ export interface Logger {
   debug(...a: unknown[]): void;
 }
 
+/** An unread in-app message a journey sent to the install (the app renders `template`). */
+export interface InAppMessage {
+  id: string;
+  journeyId: string;
+  step: string;
+  template: string;
+  createdAt: string;
+  /** What the send step carried; `{}` when none. */
+  data?: Record<string, unknown>;
+  /** 0 to 100, higher first (default 50); the list is already in this order. */
+  priority?: number;
+  /** When the message stops being listed (ISO time). */
+  expiresAt?: string;
+  /** Journeys that enrol once per object (an `enrolKey`): the object this message is about, e.g. an item id. */
+  enrolKey?: string;
+}
+
 export interface RetryPolicy {
   /** Consecutive 408, 429 or 5xx answers for one batch before it is dropped. Default 10; 0 = never. */
   maxRetries?: number;
@@ -381,6 +399,12 @@ export interface Options {
   groupId?: string;
   /** The groups every event is about, one per kind, unless a call or `setGroupContext` says otherwise (EV-91). */
   groups?: Record<string, string>;
+  /**
+   * A group-bound read token your server minted (POST /v1/group-tokens, MK-8) for the group
+   * `groupId` names. It is the credential of `groupReads` only: that group's relationship,
+   * audience, analytics and recommend routes and nothing else. Needs `groupId`.
+   */
+  groupToken?: string;
   /**
    * Who causes the events of this client, for an app that runs on behalf of staff, a system or an
    * agent; leave it unset for events by the people using the app. A call's `options.actor` wins.
@@ -1602,8 +1626,17 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    */
   #accounts: string[] = [];
 
+  /** The reads a `groupToken` allows, for the group `groupId` names; undefined without a token. */
+  readonly groupReads: GroupClient | undefined;
+
   constructor(o: Options) {
     this.#o = o;
+    if (o.groupToken && !o.groupId)
+      throw new BivrothaError(
+        "groupToken needs groupId, the group it is bound to",
+        0,
+        "group_token_group",
+      );
     this.#log = makeLogger(o);
     // Credential kind by prefix (DX-11): never print the key.
     if (o.propertyKey.startsWith("bvk_") || o.propertyKey.startsWith("bvpat_"))
@@ -1615,6 +1648,15 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     if (!o.propertyKey.startsWith("bvp_")) this.#log.warn("propertyKey should start with bvp_");
     this.#retry = { maxRetries: 10, baseDelayMs: 1000, maxDelayMs: 60_000, ...o.retry };
     this.#proxy = o.proxy === undefined ? undefined : proxyEndpoint(o.proxy);
+    const host = this.#proxy ?? o.endpoint;
+    this.groupReads = o.groupToken
+      ? groupClient({
+          token: o.groupToken,
+          group: o.groupId ?? "",
+          ...(host ? { host } : {}),
+          ...(o.fetch ? { fetch: o.fetch } : {}),
+        })
+      : undefined;
     this.#maxAgeMs = o.maxEventAgeMs ?? DEFAULT_MAX_AGE_MS;
     this.#appId = o.appId || hostAppId();
     if (o.attest)
@@ -3154,13 +3196,13 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
    * stable id). `list` is newest first; `markRead` returns how many changed.
    */
   readonly messages = {
-    list: async (o: { limit?: number } = {}): Promise<Record<string, unknown>[]> => {
+    list: async (o: { limit?: number } = {}): Promise<InAppMessage[]> => {
       await this.#init;
       if (this.#status !== "granted" || !this.feature("messages")) return [];
       const lim = o.limit ? `&limit=${o.limit}` : "";
       const j = (await this.#get(
         `${this.#msgPath()}?k=${encodeURIComponent(this.#o.propertyKey)}${lim}`,
-      )) as { messages?: Record<string, unknown>[] };
+      )) as { messages?: InAppMessage[] };
       return j.messages ?? [];
     },
     markRead: async (ids: string[]): Promise<number> => {
@@ -3674,3 +3716,4 @@ export {
 } from "./rules.js";
 export type { KeyValueLike, SqlDatabaseLike, Storage } from "./storage.js";
 export { mmkvStorage, sqliteStorage } from "./storage.js";
+export * from "./group.js";
