@@ -59,8 +59,26 @@ export type PreferenceWarning = {
   message?: string;
   suggestion?: string;
 };
+/** A list was longer than its cap: `dropped` entries went (the oldest of a PATCH, the tail of a PUT). */
+export type TruncatedWarning = { code: "truncated"; key: string; cap: number; dropped: number };
+/**
+ * One element of a list preference (PF-75): a plain value, or the value with its own strength
+ * (`weight` 0..1, default 1), an `expiresAt` in the future, a `note` (200 characters) and the
+ * `addedAt` it was added.
+ */
+export type PreferenceEntry =
+  | string
+  | {
+      value: string;
+      weight?: number;
+      expiresAt?: string | Date;
+      addedAt?: string | Date;
+      note?: string;
+    };
 /** The answer to a preference write: the stored preferences and any warnings. */
-export type PreferenceWrite = Preferences;
+export type PreferenceWrite = Preferences & {
+  warnings?: Array<PreferenceWarning | TruncatedWarning>;
+};
 /** Read results, generated from the edge OpenAPI (tools/sdk-gen). */
 export type {
   LookalikeIndexBuilding,
@@ -80,6 +98,12 @@ export type {
 } from "./edge-types.gen.js";
 /** What `preferences.get` and a write answer (the OpenAPI schema `Preferences`). */
 export type PreferencesDocument = Preferences;
+/** One page of the user's hide list (`hidden_items`). */
+export interface HiddenItemsPage {
+  count: number;
+  items: Array<{ itemId: string; addedAt: string; expiresAt: string | null }>;
+  nextCursor: string | null;
+}
 
 /**
  * The one place an app declares its tracking plan and flags. Empty here; a generated file merges
@@ -2193,6 +2217,48 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
      */
     clear: (o: { source?: string } = {}): Promise<PreferencesCleared | null> =>
       this.#prefs<PreferencesCleared>("DELETE", undefined, o.source ? `&source=${encodeURIComponent(o.source)}` : ""),
+    /**
+     * Adds entries to a list preference without sending the whole list (PF-73). An entry may carry
+     * its own `weight`, `expiresAt` and `note`; `ttlDays` is how long a `hidden_items` entry
+     * without `expiresAt` lasts (default 90). A list past its cap loses its oldest entries and the
+     * answer's `warnings` says so.
+     */
+    add: (
+      key: string,
+      entries: PreferenceEntry | PreferenceEntry[],
+      o: { ttlDays?: number } = {},
+    ) =>
+      this.#prefs("PATCH", {
+        add: {
+          [key]: (Array.isArray(entries) ? entries : [entries]).map((e) =>
+            typeof e === "string"
+              ? e
+              : {
+                  ...e,
+                  ...(e.expiresAt instanceof Date ? { expiresAt: e.expiresAt.toISOString() } : {}),
+                  ...(e.addedAt instanceof Date ? { addedAt: e.addedAt.toISOString() } : {}),
+                },
+          ),
+        },
+        ...(o.ttlDays ? { ttlDays: o.ttlDays } : {}),
+      }) as Promise<PreferenceWrite | null>,
+    /** Removes values from a list preference. */
+    remove: (key: string, values: string | string[]) =>
+      this.#prefs("PATCH", {
+        remove: { [key]: Array.isArray(values) ? values : [values] },
+      }) as Promise<PreferenceWrite | null>,
+    /** Hides items: recommendations never show them to this user (`hidden_items`). */
+    hide: (ids: string | string[], o: { ttlDays?: number } = {}) =>
+      this.preferences.add("hidden_items", ids, o),
+    /** A page of the hide list, newest first; `cursor` is the previous page's `nextCursor`. */
+    hiddenItems: (o: { cursor?: string; limit?: number } = {}) =>
+      this.#prefs(
+        "GET",
+        undefined,
+        (o.cursor ? `&cursor=${encodeURIComponent(o.cursor)}` : "") +
+          (o.limit ? `&limit=${o.limit}` : ""),
+        "/hidden-items",
+      ) as Promise<HiddenItemsPage | null>,
   };
 
   /**
@@ -2293,9 +2359,14 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> {
     return ROUTES.messages.replace("{subject}", encodeURIComponent(this.subjectId()));
   }
 
-  async #prefs<T = Preferences>(method: string, body?: unknown, query = ""): Promise<T | null> {
+  async #prefs<T = Preferences>(
+    method: string,
+    body?: unknown,
+    query = "",
+    suffix = "",
+  ): Promise<T | null> {
     if (this.#status !== "granted") return null;
-    const path = `/v1/profiles/${encodeURIComponent(this.subjectId())}/preferences`;
+    const path = `/v1/profiles/${encodeURIComponent(this.subjectId())}/preferences${suffix}`;
     const res = await this.#fetch(
       `${this.#base()}${path}?k=${encodeURIComponent(this.#o.propertyKey)}${query}`,
       body
