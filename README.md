@@ -299,6 +299,10 @@ await bvr.track("listing_viewd", { listingId: "l_1" }); // does not compile
 
 Without a type argument any name and any attributes are accepted, as before.
 
+Generate the types from your tracking plan, the standard vocabulary included, with
+`bivrotha generate --api --format swift|kotlin|dart` for the native modules or `--format ts-augment` for
+the JavaScript side. The plan for traits is generated as a `Traits` type.
+
 ## Aspect types
 
 Typing the value of an aspect is opt-in, one domain at a time, and costs nothing at run time (the files hold only types):
