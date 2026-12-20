@@ -162,6 +162,13 @@ export interface HiddenItemsPage {
 export interface Register {}
 /** The event map of `Register`, or any name with any properties when the app declares none. */
 export type RegisteredEvents = Register extends { events: infer E extends EventMap } ? E : EventMap;
+/**
+ * The traits of `Register` (the trait plan), or any attributes when the app declares none. Names
+ * starting with `$` (`$set`, `$inc` ...) are operators and are never checked.
+ */
+export type RegisteredTraits = Register extends { traits: infer T extends object }
+  ? T & { [operator: `$${string}`]: unknown }
+  : Attrs;
 /** What a flag resolves to: its variant keys and the type of its value. */
 export interface FlagShape {
   variant: string;
@@ -2738,7 +2745,11 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
    * Ties the install to an account. `traits` are sent as the identify event's attributes, like the
    * browser's; the options may carry the trait operators (EV-74).
    */
-  identify(ids: { accountId: string }, traits?: Attrs, options?: IdentifyOptions): Promise<void>;
+  identify(
+    ids: { accountId: string },
+    traits?: RegisteredTraits,
+    options?: IdentifyOptions,
+  ): Promise<void>;
   /**
    * @deprecated BV-DEP-0023: the account id as a string; pass `{ accountId }` and the traits.
    */
@@ -2777,7 +2788,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
    * carry the trait operators: `traits({ plan: "pro" }, { inc: { app_opens: 1 } })`. A trait is
    * last-write-wins by when the event happened.
    */
-  async traits(values: Attrs, options?: IdentifyOptions): Promise<void> {
+  async traits(values: RegisteredTraits, options?: IdentifyOptions): Promise<void> {
     await this.#track("traits", values, options);
   }
 
