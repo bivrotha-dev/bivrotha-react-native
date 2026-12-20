@@ -773,8 +773,12 @@ export interface RecItem {
   };
   /** The stated preference keys that lifted this item (a preference rule matched). */
   preferences?: string[];
+  /** `true` on an item `rules.explore` added; its `reason.code` is `exploration`. */
+  exploration?: boolean;
   /** `true` on an item `topUp` added from a fallback strategy; its `reason.code` says which. */
   fallback?: boolean;
+  /** `true` on an item placed by `sponsored` (RC-69): show the Sponsored label. */
+  sponsored?: boolean;
   /** Blended answers: the component (strategy) that supplied this item. */
   strategy?: string;
   /** Provenance of the reason: first_party, profile_interests or catalog. */
@@ -880,7 +884,11 @@ export type RecommendReasonCode =
   | "candidate"
   | "stated_preference"
   | "interest"
-  | "followed_owner";
+  | "followed_owner"
+  | "ending_soon"
+  | "more_from_owner"
+  | "exploration"
+  | "sponsored";
 
 /** A catalog field `fields` may select; `price` brings `previousPrice` and `currency` with it. */
 export type RecommendField =
@@ -907,7 +915,13 @@ export type RecommendField =
   | "color"
   | "material"
   | "department"
-  | "gender";
+  | "gender"
+  | "groupId"
+  | "images"
+  | "imageWidth"
+  | "imageHeight"
+  | "availableFrom"
+  | "availableUntil";
 
 /** Answered with every item whatever `fields` selects. */
 export type RecommendAlwaysField =
@@ -972,6 +986,8 @@ export interface RecommendFilters {
   hasImage?: boolean;
   inStock?: boolean;
   excludeSeen?: boolean;
+  /** Default true. `false` lets an anchor that also ranks stay in `viewed_together` and `bought_together`. */
+  excludeAnchors?: boolean;
   excludePurchased?: boolean;
   excludeIds?: string[];
   /**
@@ -994,13 +1010,13 @@ export interface RecommendRequest {
   /**
    * The language of `reason.text`: a BCP 47 tag (en, es, fr, de, it, pt, nl, ja ship; `pt-BR` reads as
    * `pt`, anything else as `en`). The texts are the org's explanation templates (MK-98). Without it
-   * the default English texts are returned. Not the item `filters.locale`.
+   * the default English texts are returned. It also picks the item's `translations`: the exact tag, else the language (`es-MX` reads `es`), else the item's own title, url and image; the item's `locale` then names the tag served. `filters.locale` does the same when this is not sent.
    */
   locale?: string;
   slot?: string;
   catalog?: string;
   /** for_you, similar, bought_together, viewed_together, trending, new_for_you, recently_viewed,
-   * popular_in_segment, back_in_stock, price_dropped, popular, newest, recently_updated, lookalike, from_followed (kebab case accepted). */
+   * popular_in_segment, back_in_stock, price_dropped, popular, newest, recently_updated, lookalike, from_followed, ending_soon (items whose availableUntil is within 72 hours, soonest first), more_from_owner (kebab case accepted). */
   strategy?: string;
   /**
    * Lookalike strategy only: the first request and session (referrer, utm {source, medium,
@@ -1011,6 +1027,8 @@ export interface RecommendRequest {
   /** Lookalike strategy only: the banner state, `{ purposes: ["personalization_site"] }`. Never grants network use or the request purpose. */
   consent?: { purposes: string[] };
   itemId?: string;
+  /** Anchor items (at most 50), each an id or `{id, weight}`; replace `itemId` (sending both is a 400 naming `itemId`). */
+  itemIds?: Array<string | { id: string; weight?: number }>;
   segmentId?: string;
   /** Where the answer is shown (MK-86): the word of `context.surface`, for example `app`. */
   surface?: string;
@@ -1034,8 +1052,23 @@ export interface RecommendRequest {
   wearer?: string;
   /** Sent as-is: see docs/recommendations.md, "Every filter, and how it matches" (`knownOnly` drops ids the catalog does not hold; `interactedOnly`, `seenWithinDays` and `purchasedWithinDays` choose whose history counts). */
   filters?: RecommendFilters | Record<string, unknown>;
-  /** pin, boost, bury, diversity; a boost or bury entry is `{field, value, weight}` or, naming a stated list, `{preference, field, weight}`. */
+  /**
+   * pin, boost, bury, diversity, collapse (`groupId`, the default: one item per variation group; `none`: every member), `explore: {share}` (0 to 0.5, items the strategy did not rank, flagged `exploration`); a boost or bury entry is `{field, value, weight}` or, naming a stated list, `{preference, field, weight}`.
+   * `fatigue` (RC-68): `{after, withinDays, weight?, exclude?}` demotes, or leaves out, an item shown `after` times
+   * within `withinDays` days and never clicked; it needs the org's impression memory and consent, else `warnings` has `fatigue_inactive`.
+   */
   rules?: Record<string, unknown>;
+  /**
+   * Paid candidates placed at fixed 1-based positions among the organic items (RC-69):
+   * `{candidates: [{id, bid?}], positions, minRelevance?, max?}`. Placed items have `sponsored: true` and
+   * reason code `sponsored`: show the label. A slot may store positions, minRelevance and max.
+   */
+  sponsored?: {
+    candidates?: Array<{ id: string; bid?: number }>;
+    positions?: number[];
+    minRelevance?: number;
+    max?: number;
+  };
   /**
    * Re-rank mode (needs `candidateIds` or `candidates`): blend your order with the personal ranking,
    * `(1 - w) * caller + w * personal`. 0 keeps your order (by `candidates[].score`, else by position),
@@ -1177,6 +1210,18 @@ export interface Recommendations {
   signalLevel?: "item" | "product" | "cluster";
   /** Blended answers (RC-58): how many items each component served. */
   mix?: RecommendMixServed[];
+  /** `sponsored` sent (RC-69): candidates requested, eligible and placed, and why the others were dropped. */
+  sponsored?: {
+    requested: number;
+    eligible: number;
+    placed: number;
+    dropped: Array<{
+      id: string;
+      reason: "unknown_item" | "filtered" | "hidden" | "below_relevance" | "no_position";
+    }>;
+  };
+  /** `fatigue_inactive`: `rules.fatigue` did nothing (no impression memory, no consent). */
+  warnings?: Array<"fatigue_inactive" | (string & {})>;
   /** False when the list was built without the person's profile (no consent, or no signal). */
   personalized?: boolean;
   /** The request's scope, echoed. */
@@ -1212,6 +1257,8 @@ export interface RecommendationShownProps {
   variant?: string;
   itemIds?: string[];
   viewedItemIds?: string[];
+  /** The sponsored items of the list (RC-69), kept out of `itemIds` so the report counts them as their own line. */
+  sponsoredItemIds?: string[];
   /** The `searchId` of the search that produced the list (RC-72). */
   searchId?: string;
 }
@@ -1227,8 +1274,26 @@ export interface RecommendationClickedProps {
   strategy?: string;
   variant?: string;
   position?: number;
+  /** `true` when the item was a sponsored placement (RC-69). */
+  sponsored?: boolean;
   /** The `searchId` of the search that produced the list (RC-72). */
   searchId?: string;
+}
+
+/**
+ * Attributes of `recommendation_dismissed` (RC-68): the person said "not interested". Scope `item`
+ * (default) adds the item to their `not_interested` list, `brand` its brand to `hidden_brands`.
+ * It needs no consent: it is the person's own choice.
+ *
+ * @since unreleased
+ */
+export interface RecommendationDismissedProps {
+  recId: string;
+  itemId: string;
+  slot?: string;
+  strategy?: string;
+  variant?: string;
+  scope?: "item" | "brand";
 }
 
 /** A candidate the edge left out of a recommendation. */
@@ -1246,6 +1311,9 @@ export interface RemovedItem {
     | "avoided"
     | "over_budget"
     | "preference"
+    | "not_live"
+    | "collapsed"
+    | "fatigued"
     | "filtered"
     | (string & {});
 }
@@ -3226,7 +3294,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
     );
   }
 
-  /** Similarity to a seed (segment, audience, list, `best_customers`): `{ status, score, percentile }`. */
+  /** Similarity to a seed (segment, audience, list, `best_customers`): `{ status, score, percentile }`. Seeds with an exclude group (RC-102) also answer `similarity` and `excludeSimilarity`; the score is their difference. */
   async lookalikeScore(
     seed: string,
     o: {
@@ -3263,6 +3331,15 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
     );
     if (!res.ok) return failed(res, what);
     return { ...((await res.json()) as Record<string, unknown>), ...readMeta(res) } as T;
+  }
+
+  /**
+   * "Not interested" (RC-68): records `recommendation_dismissed`. The item (scope `item`, default) or
+   * its brand (scope `brand`) goes to the person's `not_interested` / `hidden_brands` list and is not
+   * recommended again; it needs no consent. Remove the card from your own UI.
+   */
+  async dismissRecommendation(p: RecommendationDismissedProps): Promise<void> {
+    await this.#track("recommendation_dismissed", { ...p });
   }
 
   /** Re-ranks candidate item ids for this user (`candidateIds` mode); [] without personalization (or the `recommendations` purpose). */
