@@ -876,7 +876,8 @@ export type RecommendReasonCode =
   | "candidate"
   | "stated_preference"
   | "interest"
-  | "followed_owner";
+  | "followed_owner"
+  | "ending_soon";
 
 /** A catalog field `fields` may select; `price` brings `previousPrice` and `currency` with it. */
 export type RecommendField =
@@ -903,7 +904,13 @@ export type RecommendField =
   | "color"
   | "material"
   | "department"
-  | "gender";
+  | "gender"
+  | "groupId"
+  | "images"
+  | "imageWidth"
+  | "imageHeight"
+  | "availableFrom"
+  | "availableUntil";
 
 /** Answered with every item whatever `fields` selects. */
 export type RecommendAlwaysField =
@@ -990,13 +997,13 @@ export interface RecommendRequest {
   /**
    * The language of `reason.text`: a BCP 47 tag (en, es, fr, de, it, pt, nl, ja ship; `pt-BR` reads as
    * `pt`, anything else as `en`). The texts are the org's explanation templates (MK-98). Without it
-   * the default English texts are returned. Not the item `filters.locale`.
+   * the default English texts are returned. It also picks the item's `translations`: the exact tag, else the language (`es-MX` reads `es`), else the item's own title, url and image; the item's `locale` then names the tag served. `filters.locale` does the same when this is not sent.
    */
   locale?: string;
   slot?: string;
   catalog?: string;
   /** for_you, similar, bought_together, viewed_together, trending, new_for_you, recently_viewed,
-   * popular_in_segment, back_in_stock, price_dropped, popular, newest, recently_updated, lookalike, from_followed (kebab case accepted). */
+   * popular_in_segment, back_in_stock, price_dropped, popular, newest, recently_updated, lookalike, from_followed, ending_soon (items whose availableUntil is within 72 hours, soonest first; kebab case accepted). */
   strategy?: string;
   /**
    * Lookalike strategy only: the first request and session (referrer, utm {source, medium,
@@ -1030,7 +1037,7 @@ export interface RecommendRequest {
   wearer?: string;
   /** Sent as-is: see docs/recommendations.md, "Every filter, and how it matches" (`knownOnly` drops ids the catalog does not hold; `interactedOnly`, `seenWithinDays` and `purchasedWithinDays` choose whose history counts). */
   filters?: RecommendFilters | Record<string, unknown>;
-  /** pin, boost, bury, diversity; a boost or bury entry is `{field, value, weight}` or, naming a stated list, `{preference, field, weight}`. */
+  /** pin, boost, bury, diversity, collapse (`groupId`, the default: one item per variation group; `none`: every member); a boost or bury entry is `{field, value, weight}` or, naming a stated list, `{preference, field, weight}`. */
   rules?: Record<string, unknown>;
   /**
    * Re-rank mode (needs `candidateIds` or `candidates`): blend your order with the personal ranking,
@@ -1240,6 +1247,8 @@ export interface RemovedItem {
     | "avoided"
     | "over_budget"
     | "preference"
+    | "not_live"
+    | "collapsed"
     | "filtered"
     | (string & {});
 }
