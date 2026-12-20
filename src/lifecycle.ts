@@ -9,7 +9,7 @@ export interface ClientLike {
   // `opts` (TrackOptions) is open so a typed client, whose track takes the event map, fits
   track(name: string, attrs?: Attrs, opts?: unknown): Promise<void>;
   screen(name: string, attrs?: Attrs): Promise<void>;
-  flush(): Promise<void>;
+  flush(): Promise<unknown>;
   resume(): Promise<void>;
   setOnline(online: boolean): void;
   /** Sent on events as `context.network.type`. */
