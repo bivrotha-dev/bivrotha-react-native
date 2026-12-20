@@ -40,11 +40,11 @@ describe("shared conformance suite: profile network recency", () => {
       await bv.setConsent("granted");
       await bv.setPersonalization(true);
       if (c.error) {
-        await expect(bv.profile(c.call.opts)).rejects.toThrow(c.error);
+        await expect(bv.profile(c.call.opts as Parameters<typeof bv.profile>[0])).rejects.toThrow(c.error);
         expect(seen).toHaveLength(0);
         return;
       }
-      await bv.profile(c.call.opts);
+      await bv.profile(c.call.opts as Parameters<typeof bv.profile>[0]);
       expect(seen).toHaveLength(1);
       for (const [k, v] of Object.entries(c.expect?.query ?? {}))
         expect(seen[0]?.searchParams.get(k)).toBe(v);

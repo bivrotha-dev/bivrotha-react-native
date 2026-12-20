@@ -39,7 +39,7 @@ const fakeRn = () => {
           state.change = fn;
           return {
             remove: () => {
-              state.change = undefined;
+              delete state.change;
             },
           };
         },
@@ -50,7 +50,7 @@ const fakeRn = () => {
           state.url = fn;
           return {
             remove: () => {
-              state.url = undefined;
+              delete state.url;
             },
           };
         },

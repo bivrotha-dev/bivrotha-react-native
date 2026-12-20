@@ -50,7 +50,7 @@
     "prepack": "npm run build",
     "typecheck": "tsc --noEmit -p .",
     "lint": "biome ci .",
-    "test": "pnpm build && vitest run",
+    "test": "npm run build && vitest run",
     "smoke": "node test/hermes-smoke.mjs"
   },
   "devDependencies": {
