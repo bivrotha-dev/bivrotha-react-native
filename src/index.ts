@@ -459,6 +459,16 @@ export interface Options {
    */
   visitorTokenProvider?: (anonymousId: string) => string | Promise<string>;
   /**
+   * Identity proof (IN-71): returns your identity provider's signed token (a JWT) for the signed-in
+   * person, or an empty string when nobody is. Asked before every batch send and sent as
+   * X-Bivrotha-Identity (the last token also goes on profile, preference and feature reads); the edge
+   * checks it against the issuers registered for the property and takes accountId from its claim, so
+   * the account id is proven, not claimed. A token that does not verify keeps the events in the
+   * offline queue until a valid one is returned.
+   * @since unreleased
+   */
+  identityToken?: () => string | Promise<string>;
+  /**
    * Test mode: every edge call carries `X-Bivrotha-Test: 1`. The edge validates and answers as
    * usual but keeps the events out of profiles, audiences, destinations, billing and the network;
    * reads return real data. Init option only (no environment variable on a device).
@@ -1574,6 +1584,10 @@ async function toError(res: Response, what: string): Promise<BivrothaError> {
 const needsProof = (e: BivrothaError): boolean =>
   e.code === "visitor_token_required" || e.code === "visitor_token_invalid";
 
+/** 401 identity_token_invalid or identity_token_required: the identity token (IN-71) was refused. */
+const needsIdentity = (e: BivrothaError): boolean =>
+  e.code === "identity_token_invalid" || e.code === "identity_token_required";
+
 /** A visitor token is "v1.<expiry seconds>.<mac>": one that has expired is asked for again. */
 const tokenExpired = (t: string): boolean =>
   Number(/^v1\.(\d+)\./.exec(t)?.[1] ?? Number.POSITIVE_INFINITY) * 1000 < Date.now() + 30_000;
@@ -1643,6 +1657,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
   #fid: string | undefined;
   #accountId: string | undefined;
   #visitorToken: string | undefined;
+  /** The identity token identityToken returned last (IN-71). */
+  #identity: string | undefined;
   #appId: string | undefined;
   #appTokens: AppTokens | undefined;
   /** The token visitorTokenProvider returned for the current anonymous id (EV-23). */
@@ -2510,6 +2526,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
         body: JSON.stringify({ subject: this.#anon }),
       }).catch(() => {});
     }
+    this.#identity = undefined; // the next person's token is asked for
     this.#visitorToken = undefined;
     this.#tokenDropped = true; // the option's token was the old person's
     this.#accountId = undefined;
@@ -2710,7 +2727,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
         return this.#backoff(Math.min(MAX_QUOTA_REST_MS, Math.max(MIN_QUOTA_REST_MS, rest)));
       }
       // a refused proof is fixed by the app (a token), not by this batch: it stays queued
-      if (res.status >= 400 && !rejected.retryable && !needsProof(rejected)) {
+      const identityRefused = needsIdentity(rejected) && !!this.#o.identityToken;
+      if (res.status >= 400 && !rejected.retryable && !needsProof(rejected) && !identityRefused) {
         // never accepted however often it is sent (the body says so; else a 4xx other than
         // 408/429): dropped, and said so
         this.#report("send", rejected, batch.events.length);
@@ -3631,7 +3649,23 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
 
   #visitorHeaders(): Record<string, string> {
     const t = this.#token();
-    return t ? { "X-Bivrotha-Visitor": t } : {};
+    return {
+      ...(t ? { "X-Bivrotha-Visitor": t } : {}),
+      ...(this.#identity ? { "X-Bivrotha-Identity": this.#identity } : {}),
+    };
+  }
+
+  /** The identity header (IN-71): asks identityToken for the person's token now; a failure sends none. */
+  async #identityHeader(): Promise<Record<string, string>> {
+    const provider = this.#o.identityToken;
+    if (!provider) return {};
+    try {
+      this.#identity = (await provider()) || undefined;
+    } catch (e) {
+      this.#identity = undefined;
+      this.#report("identityToken", e);
+    }
+    return this.#identity ? { "X-Bivrotha-Identity": this.#identity } : {};
   }
 
   /** The id the edge knows this user by: the account id once identified, else the anonymous id. */
@@ -3662,7 +3696,11 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
       `${this.#base()}${ROUTES.batch}?k=${encodeURIComponent(this.#o.propertyKey)}`,
       {
         method: "POST",
-        headers: { "content-type": "application/json", ...(await this.#writeProof(renew)) },
+        headers: {
+          "content-type": "application/json",
+          ...(await this.#writeProof(renew)),
+          ...(await this.#identityHeader()),
+        },
         // the fields every event of the batch share go once in `defaults`, with one sentAt (EV-20)
         body: JSON.stringify(toWireBatch(events, sentAt)),
       },
