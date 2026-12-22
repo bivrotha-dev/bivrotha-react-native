@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import suite from "../../conformance.json" with { type: "json" };
+import suite from "../testdata/conformance.json" with { type: "json" };
 import { Bivrotha, type Storage, type WireEvent } from "../src/index";
 import { eventTraceparent, validTraceparent } from "../src/trace";
 

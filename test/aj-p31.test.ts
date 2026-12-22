@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import vectors from "../../flags-v2-vectors.json" with { type: "json" };
+import vectors from "../testdata/flags-v2-vectors.json" with { type: "json" };
 import { evaluateIn, type Level3Context, type Level4Flag } from "../src/flags-level3";
 import { bucket, type Decision, evaluateWith, type Flag } from "../src/index";
 
