@@ -6,6 +6,7 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- `@bivrotha/react-native/identifiers`: `normalizeEmail`, `normalizePhone`, `hashIdentifier` (own SHA-256, no `crypto.subtle` needed) and `scrubPii`.
 - Prediction names (PF-90): an entry of `profile.predictions` carries `trait` (`predicted.<model>`, what audiences and flag rules read) and `aspect` (the standard aspect the model fills, or null).
 - Flag rules: the `known` and `unknown` condition operators (MK-20) match like `exists` and `not_exists`; the shared vectors pin them.
 - `riskFlagAttrs(action, key, input)` and `RISK_FLAG_EVENTS` (MK-102, MK-P56) build the attributes and name the events of a risk flag move (`set`, `corroborate`, `clear`), in the shape the browser and Node SDKs share. The app never sends them on its own.

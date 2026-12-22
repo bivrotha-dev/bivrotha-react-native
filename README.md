@@ -644,6 +644,8 @@ exported symbol has no release.
 | `RemoteConfig` | `slots` | 0.5.0 |
 | `RemoteConfig` | `sdk` | 0.5.0 |
 | `RemoteConfig` | `flagsStream` | 0.5.0 |
+| `ScrubOptions` | `allow` | unreleased |
+| `ScrubOptions` | `deny` | unreleased |
 | `SendOptions` | `actor` | 0.5.0 |
 | `TrackOptions` | `role` | unreleased |
 | `TrackOptions` | `forSelf` | unreleased |
