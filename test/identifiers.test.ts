@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import whole from "../../conformance.d/dx-sdk-helpers.json" with { type: "json" };
+import whole from "../testdata/conformance.d/dx-sdk-helpers.json" with { type: "json" };
 import {
   hashIdentifier,
   normalizeEmail,

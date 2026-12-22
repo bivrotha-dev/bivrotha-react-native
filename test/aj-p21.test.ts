@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import whole from "../../conformance.d/aj-p21.json" with { type: "json" };
+import whole from "../testdata/conformance.d/aj-p21.json" with { type: "json" };
 import { Bivrotha, type Storage } from "../src/index";
 
 const mem = (m = new Map<string, string>()): Storage => ({
