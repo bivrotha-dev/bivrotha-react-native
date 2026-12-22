@@ -3,6 +3,9 @@ import { describe, expect, it } from "vitest";
 import whole from "../../conformance.json" with { type: "json" };
 import { Bivrotha, type ConsentAnswer, type Storage, type WireEvent } from "../src/index";
 
+// A parsed JSON body: JSON.parse answers `any`, and these tests read it by shape.
+type Json = ReturnType<typeof JSON.parse>;
+
 interface Step {
   do: "setConsent" | "track" | "flush" | "reset";
   name?: string;
@@ -36,7 +39,7 @@ describe("shared conformance suite: consent self", () => {
         setItem: async (k, v) => void m.set(k, v),
         removeItem: async (k) => void m.delete(k),
       };
-      const log: { method: string; path: string; body: any }[] = [];
+      const log: { method: string; path: string; body: Json }[] = [];
       const f: typeof fetch = async (u, init) => {
         const path = new URL(String(u)).pathname;
         log.push({

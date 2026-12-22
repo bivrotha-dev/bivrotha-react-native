@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { Bivrotha, type Storage, type WireEvent } from "../src/index";
 
+// A parsed JSON body: JSON.parse answers `any`, and these tests read it by shape.
+type Json = ReturnType<typeof JSON.parse>;
+
 // CS-12 (stored consent), CS-14 (reset) and CS-27 (per-purpose consent recorded on the edge).
 
 const mem = (m = new Map<string, string>()): Storage & { m: Map<string, string> } => ({
@@ -16,7 +19,7 @@ type Call = {
   path: string;
   query: URLSearchParams;
   headers: Record<string, string>;
-  body: any;
+  body: Json;
 };
 
 /** A fake edge that records every call in order; `answer` may replace an answer. */
