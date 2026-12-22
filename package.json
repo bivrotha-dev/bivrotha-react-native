@@ -29,6 +29,12 @@
       "require": "./dist/aspects/*.js",
       "default": "./dist/aspects/*.js"
     },
+    "./identifiers": {
+      "types": "./dist/identifiers.d.ts",
+      "import": "./dist/esm/identifiers.js",
+      "require": "./dist/identifiers.js",
+      "default": "./dist/identifiers.js"
+    },
     "./app.plugin.js": "./app.plugin.js",
     "./package.json": "./package.json"
   },
