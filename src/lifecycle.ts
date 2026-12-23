@@ -379,7 +379,7 @@ export function segmentScreenTracker(client: ClientLike): (segments: readonly st
 }
 
 /**
- * @since unreleased
+ * @since 0.5.0
  *
  * Screen tracking for a file-based router without importing it: call the returned function with the
  * router's `pathname` (and its `segments`, when it has them) on every change. Emits
@@ -404,7 +404,7 @@ export function routeTracker(
 
 /**
  * What `backgroundFlush` needs from a client; every `Bivrotha<E>` fits.
- * @since unreleased
+ * @since 0.5.0
  */
 export interface BackgroundClientLike {
   /** Events the edge has accepted since the client was created. */
@@ -413,7 +413,7 @@ export interface BackgroundClientLike {
   flush(o?: FlushOptions): Promise<{ sent: number; pending: number }>;
 }
 
-/** @since unreleased */
+/** @since 0.5.0 */
 export interface BackgroundFlushResult {
   /** Events the edge accepted during this run. */
   sent: number;
@@ -432,7 +432,7 @@ export interface BackgroundFlushResult {
  * runs once (no retry is scheduled) and stops waiting after `timeoutMs` (default 20000, under the
  * usual 30 s budget of a task); what did not leave stays queued for the next foreground flush.
  * `consent` is required: without it there would be a path that sends on stale consent.
- * @since unreleased
+ * @since 0.5.0
  */
 export async function backgroundFlush(
   client: BackgroundClientLike,

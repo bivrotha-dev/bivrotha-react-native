@@ -247,14 +247,14 @@ export interface TraitOps {
    * Who the write is for (EV-76). `"org"` (default): the value is the person's, read from any
    * property. `"property"`: it belongs to this property; other properties and the org-wide read
    * never show it. A property keeps one value per trait key.
-   * @since unreleased
+   * @since 0.5.0
    */
   scope?: TraitScope;
 }
 
 /**
  * Who a trait write is for; see {@link TraitOps.scope}.
- * @since unreleased
+ * @since 0.5.0
  */
 export type TraitScope = "org" | "property";
 /** Per-call options of `identify` and `traits`: the send options plus the trait operators. */
@@ -535,7 +535,7 @@ export interface Options {
    * checks it against the issuers registered for the property and takes accountId from its claim, so
    * the account id is proven, not claimed. A token that does not verify keeps the events in the
    * offline queue until a valid one is returned.
-   * @since unreleased
+   * @since 0.5.0
    */
   identityToken?: () => string | Promise<string>;
   /**
@@ -1562,7 +1562,7 @@ export interface RecommendationClickedProps {
  * (default) adds the item to their `not_interested` list, `brand` its brand to `hidden_brands`.
  * It needs no consent: it is the person's own choice.
  *
- * @since unreleased
+ * @since 0.5.0
  */
 export interface RecommendationDismissedProps {
   recId: string;
@@ -1667,17 +1667,17 @@ const SDK_NAME = "bivrotha-react-native";
 const DEFAULT_ENDPOINT = "https://edge.bivrotha.com";
 /**
  * What `flush` takes.
- * @since unreleased
+ * @since 0.5.0
  */
 export interface FlushOptions {
   /**
    * A failed send schedules no retry: for a run that must end (an OS background task).
-   * @since unreleased
+   * @since 0.5.0
    */
   once?: boolean;
   /**
    * Stop waiting after this many ms; the send itself goes on and what did not leave stays queued.
-   * @since unreleased
+   * @since 0.5.0
    */
   timeoutMs?: number;
 }
@@ -1693,12 +1693,12 @@ const SKEY = "bvr_sid";
 const ACKEY = "bvr_acc";
 /**
  * How often the flag usage counters are sent at most (AJ-75).
- * @since unreleased
+ * @since 0.5.0
  */
 export const FLAGS_USAGE_FLUSH_MS = 60_000;
 /**
  * The most counters one usage request carries.
- * @since unreleased
+ * @since 0.5.0
  */
 export const FLAGS_USAGE_MAX_ROWS = 500;
 /** The edge refuses an event older than this (`max_age`); GET /v1/limits `maxBackfillAgeSeconds`. Older than 30 days goes on its backfill lane. */
@@ -1978,7 +1978,7 @@ const unknownPurposes = (): Record<
 
 /**
  * What `on` delivers, by event (`BivrothaClient`).
- * @since unreleased
+ * @since 0.5.0
  */
 export interface ClientEvents {
   /** The answer per purpose, as `consentState()` returns it. */
@@ -2339,7 +2339,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
     options: ConsentOptions = {},
   ): Promise<void> {
     if (typeof arg === "string") {
-      warnDeprecated("BV-DEP-0022", "setConsent(status)", "0.6.0", "0.8.0", "setConsent(purposes)");
+      warnDeprecated("BV-DEP-0022", "setConsent(status)", "0.5.0", "0.7.0", "setConsent(purposes)");
       return this.#applyConsent(arg, legacyAnswer(arg), options, true);
     }
     if (Array.isArray(arg)) {
@@ -2632,8 +2632,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
     warnDeprecated(
       "BV-DEP-0021",
       "setPersonalization(on)",
-      "0.6.0",
-      "0.8.0",
+      "0.5.0",
+      "0.7.0",
       "setConsent(purposes)",
     );
     if (this.#status === "granted")
@@ -2813,8 +2813,8 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
       warnDeprecated(
         "BV-DEP-0023",
         "identify(accountId)",
-        "0.6.0",
-        "0.8.0",
+        "0.5.0",
+        "0.7.0",
         "identify({ accountId })",
       );
       accountId = who;
@@ -3397,7 +3397,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
     opts?: Omit<FlagOpts, "fallback"> & { fallback?: FlagVariant<K> },
   ): Promise<FlagVariant<K>>;
   async variant(key: string, opts: FlagOpts = {}): Promise<string> {
-    warnDeprecated("BV-DEP-0017", "variant", "0.6.0", "0.8.0", "flag");
+    warnDeprecated("BV-DEP-0017", "variant", "0.5.0", "0.7.0", "flag");
     return this.flag(key, opts);
   }
 
@@ -3411,7 +3411,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
   ): Promise<FlagValue<K>>;
   value<T>(key: UndeclaredFlagKey, fallback: T, opts?: Omit<FlagOpts, "fallback">): Promise<T>;
   async value<T>(key: string, fallback: T, opts: Omit<FlagOpts, "fallback"> = {}): Promise<T> {
-    warnDeprecated("BV-DEP-0018", "value", "0.6.0", "0.8.0", "flagValue");
+    warnDeprecated("BV-DEP-0018", "value", "0.5.0", "0.7.0", "flagValue");
     return this.flagValue(key, fallback, opts);
   }
 
@@ -3778,7 +3778,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
    * did, and `converted` when it led to an outcome, all with the same `suggestionId`. Send what
    * changed (`fields`, `editDistance`), never the text.
    *
-   * @since unreleased
+   * @since 0.5.0
    */
   get suggestions() {
     const send = (event: string) => async (p: SuggestionProps) => {
@@ -3833,7 +3833,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
       /**
        * Read one installed set of computed traits (MK-92), for example `"listing_priors"`: the
        * `computed` section and only the traits named `<set>_*`.
-       * @since unreleased
+       * @since 0.5.0
        */
       set?: string;
       /** "merged" (default), or "property": only what this property's own events built. */

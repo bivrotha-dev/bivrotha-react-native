@@ -2,7 +2,9 @@
 
 All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [semver](https://semver.org/) (see STABILITY.md).
 
-## [Unreleased]
+## [0.5.0] - 2026-12-22
+
+The deprecation-notice period and the release-candidate week were waived for this pre-1.0 release; see Migration.
 
 ### Added
 
@@ -77,23 +79,6 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
   not change; Node ESM (`import("@bivrotha/react-native")`) and bundlers can now take the ES build.
 - Source maps (with sources) for both builds.
 - Push tokens on the profile (IN-31): `setPushToken(client, token, provider, options?)` takes `deviceId`, `platform`, `appId` and `subscribed` (type `PushTokenOptions`); provider `expo` is sent as the relay provider (`$push_token` with `provider: "relay"`, `relay: "expo"`). `setPushSubscribed(client, bool)` switches the registered token off or on, `setPushToken(client, null, ...)` now also switches the last token off, and `trackPushOpened(client, payload)` reports `push_opened` with the message, journey and step ids Bivrotha put in the notification data. The token is kept in `push_tokens` (it is no longer an event row).
-
-### Deprecated
-
-- BV-DEP-0017 to BV-DEP-0023 (removed in 0.8.0): `variant()` (use `flag()`), `value()` (use `flagValue()`), the `consent` and `personalization` getters (use `consentState()`), `setPersonalization(on)` and `setConsent("granted" | "denied")` (use `setConsent(purposes)`), and `identify("id")` (use `identify({ accountId })`). Each warns once per process.
-
-### Changed
-
-- Behaviour change (CS-14): `reset()` puts consent back to `unknown` and deletes the persisted status, anonymous id and personalization switch, and drops a static `visitorToken` option. Nothing is sent after `reset()` until `setConsent` is called again, so a shared device never sends as the next person under the previous one's consent. Show your consent screen after sign-out.
-- `recommendations()` follows one rule for failures (RC-79). One attempt, its own timeout (`timeoutMs` 20 to 60000, else the new option `recommendTimeoutMs`, default 300 ms). A 429, a 5xx, a timeout and a network error no longer throw: the call resolves an empty list with `fallback: "unavailable"` and `error: { status, code }`, and `onError` is told (kind `recommend`). A 400, 401, 403, 404, 413 and 421 still throw. `throwOnError: true` (option or per call) restores throwing. The request carries `timeoutMs` 50 ms shorter than the SDK's own. `recommend(candidateIds)` returns `[]` for an outage. Behaviour change: a caller that relied on the exception sets `throwOnError`.
-
-- A secret key (`bvk_`) or management token (`bvpat_`) passed as the property key is refused with the error code `secret_key_in_client`; a key that does not start with `bvp_` logs one warning, `propertyKey should start with bvp_`. The key is never printed. Docs and examples spell the keys `bvp_...` (public), `bvk_...` (secret) and `bvpat_...` (management).
-- Feature-key examples use `features(["affinity:*", "intent"])` and a result like `{ "affinity:commerce.fashion": 0.7, intent: 2 }` instead of `interest.*`, which the edge never served. Glob rule: `*` matches any run of characters, including `/`, `.` and `:`.
-
-## [0.5.0] - 2026-12-19
-
-### Added
-
 - Scheduled flush: a partial batch is sent `flushIntervalMs` (default 5000 ms, `0` = off) after its
   first event, with one one-shot timer. The README lists every moment a batch is sent.
 - Backoff retry: 408, 429 and 5xx are retried with exponential backoff and full jitter (`retry`:
@@ -115,8 +100,17 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 - `maxEventBytes` (default 12288): a larger event is dropped at `track()` and reported.
 - Storage adapters `mmkvStorage(store)` and `sqliteStorage(db)`; AsyncStorage works as before.
 
+### Deprecated
+
+- BV-DEP-0017 to BV-DEP-0023 (removed in 0.7.0): `variant()` (use `flag()`), `value()` (use `flagValue()`), the `consent` and `personalization` getters (use `consentState()`), `setPersonalization(on)` and `setConsent("granted" | "denied")` (use `setConsent(purposes)`), and `identify("id")` (use `identify({ accountId })`). Each warns once per process.
+
 ### Changed
 
+- Behaviour change (CS-14): `reset()` puts consent back to `unknown` and deletes the persisted status, anonymous id and personalization switch, and drops a static `visitorToken` option. Nothing is sent after `reset()` until `setConsent` is called again, so a shared device never sends as the next person under the previous one's consent. Show your consent screen after sign-out.
+- `recommendations()` follows one rule for failures (RC-79). One attempt, its own timeout (`timeoutMs` 20 to 60000, else the new option `recommendTimeoutMs`, default 300 ms). A 429, a 5xx, a timeout and a network error no longer throw: the call resolves an empty list with `fallback: "unavailable"` and `error: { status, code }`, and `onError` is told (kind `recommend`). A 400, 401, 403, 404, 413 and 421 still throw. `throwOnError: true` (option or per call) restores throwing. The request carries `timeoutMs` 50 ms shorter than the SDK's own. `recommend(candidateIds)` returns `[]` for an outage. Behaviour change: a caller that relied on the exception sets `throwOnError`.
+
+- A secret key (`bvk_`) or management token (`bvpat_`) passed as the property key is refused with the error code `secret_key_in_client`; a key that does not start with `bvp_` logs one warning, `propertyKey should start with bvp_`. The key is never printed. Docs and examples spell the keys `bvp_...` (public), `bvk_...` (secret) and `bvpat_...` (management).
+- Feature-key examples use `features(["affinity:*", "intent"])` and a result like `{ "affinity:commerce.fashion": 0.7, intent: 2 }` instead of `interest.*`, which the edge never served. Glob rule: `*` matches any run of characters, including `/`, `.` and `:`.
 - The offline queue is stored as append-only chunks (`bvr_qi` and `bvr_q:<n>`) instead of one value
   (`bvr_q`): tracking an event rewrites one small chunk whatever the queue length. A queue from an
   older release is delivered on the first start and the old key removed. After a downgrade, events
@@ -131,6 +125,13 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
   one event at a time was dropped silently.
 - `refreshConfig()` reports a failure to `onError` (kind `config`) before rethrowing it.
 - Events tracked before consent on an install that already has an anonymous id now carry that id.
+
+### Migration
+
+- After `reset()`, call `setConsent` again: consent goes back to `unknown` and nothing is sent until you do.
+- `recommendations()` no longer throws on 429, 5xx, timeout or network error: check `fallback === "unavailable"`, or set `throwOnError: true`.
+- The dashboard's remote config now applies in the app; set `remoteConfig: false` to keep the old behaviour.
+- Replace `variant()` with `flag()`, `value()` with `flagValue()`, the `consent` and `personalization` getters with `consentState()`, and `setPersonalization(on)` / `setConsent(status)` with `setConsent(purposes)`. The old forms work until 0.7.0.
 
 ## [0.4.0] - 2026-12-18
 

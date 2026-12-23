@@ -116,7 +116,7 @@ export function storedStatus(doc: StoredConsent, p: ConsentPurposeName): Purpose
 /**
  * The one purpose vocabulary (spec CON-1), short names; a device answers for some of them
  * (`ConsentPurposeName`, `recommendations`).
- * @since unreleased
+ * @since 0.5.0
  */
 export type Purpose =
   | "personalization"
