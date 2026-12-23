@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import whole from "../../conformance.d/mk-p21.json" with { type: "json" };
+import whole from "../testdata/conformance.d/mk-p21.json" with { type: "json" };
 import { Bivrotha, type Storage } from "../src/index";
 import { unwire } from "./wire";
 

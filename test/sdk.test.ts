@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import whole from "../../conformance.json" with { type: "json" };
-import vectors from "../../flags-v2-vectors.json" with { type: "json" };
+import whole from "../testdata/conformance.json" with { type: "json" };
+import vectors from "../testdata/flags-v2-vectors.json" with { type: "json" };
 import {
   type Actor,
   type AppStateLike,
