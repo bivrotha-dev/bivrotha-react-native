@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import whole from "../../conformance.json" with { type: "json" };
-import vectors from "../../flags-v2-vectors.json" with { type: "json" };
 import {
   type Actor,
   type AppStateLike,
@@ -9,11 +8,6 @@ import {
   Bivrotha,
   BivrothaError,
   backgroundFlush,
-  bucket,
-  type Decision,
-  type EvalContext,
-  evaluateWith,
-  type Flag,
   mmkvStorage,
   type RemoteConfig,
   redact,
@@ -241,7 +235,6 @@ type RuleVector = {
 };
 const shared = whole.mobile as unknown as {
   invariants: { eventId: string; purpose: string; schemaVersion: number | null };
-  bucket: { salt: string; flag: string; subject: string; value: string }[];
   rules: RuleVector[];
   cases: {
     name: string;
@@ -403,90 +396,6 @@ it.each(runnable)("conformance: $name", async ({ steps, expect: want, sdks }) =>
     // null: the field is left off unless the app pins a version (EV-56)
     expect(e.schemaVersion ?? null).toBe(inv.schemaVersion);
   }
-});
-
-it.each(shared.bucket)(
-  "conformance: bucket($salt, $flag, $subject)",
-  ({ salt, flag, subject, value }) => {
-    expect(bucket(salt, flag, subject).toFixed(12)).toBe(value);
-  },
-);
-
-// Flags ruleset v2, shared with the engine and every SDK: sdk/flags-v2-vectors.json
-const v2 = vectors as unknown as {
-  bucket: { salt: string; flag: string; subject: string; value: string }[];
-  flags: Flag[];
-  cases: { name: string; flag: string; ctx: EvalContext; expect: Decision }[];
-};
-it.each(v2.bucket)("flags v2: bucket($salt, $flag, $subject)", (b) => {
-  expect(bucket(b.salt, b.flag, b.subject).toFixed(12)).toBe(b.value);
-});
-it.each(v2.cases)("flags v2: $name", (c) => {
-  const d = evaluateWith(v2.flags.find((f) => f.key === c.flag) as Flag, c.ctx);
-  expect({ ...d, rule_id: undefined }).toEqual({ ...c.expect, rule_id: undefined });
-});
-
-// v3 (AJ-67 purpose, AJ-68 bucket_by and bucket_id, AJ-69 preference.<key>)
-const v3 = (vectors as unknown as { v3: { flags: Flag[]; cases: typeof v2.cases } }).v3;
-it.each(v3.cases)("flags v3: $name", (c) => {
-  const d = evaluateWith(v3.flags.find((f) => f.key === c.flag) as Flag, c.ctx);
-  expect({ ...d, rule_id: undefined }).toEqual({ ...c.expect, rule_id: undefined });
-});
-
-it("serves a necessary flag without consent and keeps a first_seen_id variant across identify", async () => {
-  const two = [
-    { key: "control", weight: 50 },
-    { key: "b", weight: 50 },
-  ];
-  const flags: Flag[] = [
-    {
-      key: "rel",
-      enabled: true,
-      default_variant: "control",
-      purpose: "necessary",
-      variants: two,
-    },
-    {
-      key: "fsi",
-      enabled: true,
-      default_variant: "control",
-      bucket_by: "first_seen_id",
-      variants: two,
-    },
-  ];
-  const batches: WireEvent[] = [];
-  const f: typeof fetch = async (u, init) => {
-    if (String(u).includes("/v1/consent/self")) return new Response("{}", { status: 202 });
-    if (String(u).includes("/v1/flags")) return new Response(JSON.stringify({ flags }));
-    if (isConfig(u)) return new Response("{}");
-    batches.push(...(JSON.parse(String(init?.body)) as { events: WireEvent[] }).events);
-    return new Response("{}");
-  };
-  const s = mem();
-  const c = new Bivrotha({ propertyKey: "pk", storage: s, fetch: f, logger: quiet });
-  // no consent at all: a necessary flag still serves a fixed id's variant; nothing is stored or sent
-  // ids differ early: FNV-1a moves the high bits little when only the last byte changes
-  const ids = await Promise.all(
-    Array.from({ length: 40 }, (_, i) => c.variant("rel", { bucketId: `${i}-visitor` })),
-  );
-  expect(new Set(ids)).toEqual(new Set(["control", "b"]));
-  expect(await c.variant("rel")).toBe("control"); // no id: only fixed rules decide
-  expect(await c.variant("fsi")).toBe("control"); // a personalization flag fails closed
-  expect(s.m.size).toBe(0);
-  expect(batches).toHaveLength(0);
-  // with consent: the first id is kept, and identify does not move the bucket
-  await c.setConsent("granted");
-  await c.setPersonalization(true);
-  expect(s.m.get("bvr_fid")).toBe(c.anonymousId);
-  const before = await c.variant("fsi");
-  await c.identify("account-9");
-  expect(await c.variant("fsi")).toBe(before);
-  expect(s.m.get("bvr_fid")).toBe(c.anonymousId);
-  await c.reset();
-  // CS-14: the next person starts with nothing: unknown, no stored ids, nothing sent
-  expect(c.consent).toBe("unknown");
-  expect(s.m.get("bvr_fid")).toBeUndefined();
-  expect(s.m.get("bvr_aid")).toBeUndefined();
 });
 
 it("alias, group ($group_id), kill switch, account cap, profile and preferences", async () => {

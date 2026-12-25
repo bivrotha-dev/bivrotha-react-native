@@ -4,8 +4,6 @@ import {
   attachLifecycle,
   attributionFromUrl,
   Bivrotha,
-  evaluate,
-  type Flag,
   globMatch,
   type Storage,
   screenTracker,
@@ -39,16 +37,9 @@ function edge(routes: Record<string, unknown>) {
   return { calls, f };
 }
 
-const FLAG: Flag = {
-  key: "checkout",
-  enabled: true,
-  default_variant: "control",
-  variants: [{ key: "treatment", weight: 1 }],
-};
-
 describe("personalization surface", () => {
-  it("fails closed with no network call until both consents are given", async () => {
-    const e = edge({ "/v1/flags": { flags: [FLAG] } });
+  it("fails closed with no network call before consent", async () => {
+    const e = edge({});
     const c = new Bivrotha({
       recordConsent: false, // this test does not read the consent write (CS-27)
       propertyKey: "pk",
@@ -57,110 +48,9 @@ describe("personalization surface", () => {
       endpoint: "https://e",
       remoteConfig: false, // the config read is the one request consent alone allows
     });
-    expect(await c.variant("checkout")).toBe("control");
     expect(await c.features(["*"])).toEqual({});
     expect(await c.recommend({ candidateIds: ["a"] })).toEqual([]);
-    await c.setConsent("granted");
-    expect(await c.variant("checkout", { fallback: "off" })).toBe("off");
-    // consent alone reads the rules (a `necessary` flag needs no personalization, AJ-67); nothing is sent
-    expect(e.calls.filter((x) => x.method !== "GET")).toHaveLength(0);
-    expect(e.calls.every((x) => new URL(x.url).pathname === "/v1/flags")).toBe(true);
-  });
-
-  it("evaluates flags locally and tracks one $exposure", async () => {
-    const e = edge({ "/v1/flags": { flags: [FLAG] } });
-    const c = new Bivrotha({
-      recordConsent: false, // this test does not read the consent write (CS-27)
-      propertyKey: "pk",
-      storage: mem(),
-      fetch: e.f,
-      endpoint: "https://e",
-      batchSize: 1,
-    });
-    await c.setConsent("granted");
-    await c.setPersonalization(true);
-    expect(await c.variant("checkout")).toBe("treatment");
-    expect(await c.variant("checkout")).toBe("treatment");
-    expect(await c.variant("missing", { fallback: "x" })).toBe("x");
-    expect(e.calls.filter((x) => x.url.includes("/v1/flags"))).toHaveLength(1);
-    const exposures = e.calls
-      .filter((x) => x.url.includes("/v1/batch"))
-      .flatMap((x) => (x.body as { events: { eventName: string }[] }).events)
-      .filter((ev) => ev.eventName === "$exposure");
-    expect(exposures).toHaveLength(1);
-  });
-
-  it("exposure: false reads without an event; exposed() sends one with the rule id (AJ-71)", async () => {
-    const e = edge({ "/v1/flags": { flags: [FLAG] } });
-    const c = new Bivrotha({
-      recordConsent: false, // this test does not read the consent write (CS-27)
-      propertyKey: "pk",
-      storage: mem(),
-      fetch: e.f,
-      endpoint: "https://e",
-      batchSize: 1,
-    });
-    await c.setConsent("granted");
-    await c.setPersonalization(true);
-    const sent = () =>
-      e.calls
-        .filter((x) => x.url.includes("/v1/batch"))
-        .flatMap((x) => (x.body as { events: { eventName: string; attributes: object }[] }).events)
-        .filter((ev) => ev.eventName === "$exposure");
-    expect(await c.variant("checkout", { exposure: false })).toBe("treatment");
-    expect(sent()).toHaveLength(0);
-    expect(await c.exposed("checkout")).toBe(true);
-    expect(await c.exposed("checkout")).toBe(false);
-    expect(await c.exposed("missing")).toBe(false);
-    expect(sent()).toHaveLength(1);
-    expect(sent()[0]?.attributes).toMatchObject({
-      flag: "checkout",
-      variant: "treatment",
-      rule_id: "fallthrough",
-    });
-  });
-
-  it("serves rule variants and typed values (ruleset v2)", async () => {
-    const flag = {
-      ...FLAG,
-      key: "limit",
-      type: "number" as const,
-      default_variant: "low",
-      rollout_pct: 0,
-      variants: [
-        { key: "low", weight: 1, value: 10 },
-        { key: "high", weight: 1, value: 20 },
-      ],
-      rules: [{ conditions: [{ attr: "trait.plan", op: "eq", value: "pro" }], variant: "high" }],
-    };
-    const e = edge({ "/v1/flags": { environment: "prod", flags: [flag] } });
-    const c = new Bivrotha({
-      recordConsent: false, // this test does not read the consent write (CS-27)
-      propertyKey: "pk",
-      storage: mem(),
-      fetch: e.f,
-      endpoint: "https://e",
-    });
-    await c.setConsent("granted");
-    await c.setPersonalization(true);
-    expect(await c.variant("limit", { traits: { plan: "pro" } })).toBe("high");
-    expect(await c.value("limit", 0, { traits: { plan: "pro" } })).toBe(20);
-    expect(await c.value("limit", 0)).toBe(10);
-    expect(await c.value("limit", "x")).toBe("x");
-    expect(await c.value("missing", 5)).toBe(5);
-  });
-
-  it("flag read failure returns the fallback", async () => {
-    const c = new Bivrotha({
-      recordConsent: false, // this test does not read the consent write (CS-27)
-      propertyKey: "pk",
-      storage: mem(),
-      endpoint: "https://e",
-      fetch: async () => new Response("", { status: 500 }),
-    });
-    await c.setConsent("granted");
-    await c.setPersonalization(true);
-    expect(await c.variant("checkout", { fallback: "safe" })).toBe("safe");
+    expect(e.calls).toHaveLength(0);
   });
 
   it("features filter by glob and default missing values to 0", async () => {
@@ -294,13 +184,6 @@ describe("personalization surface", () => {
     await c2.setConsent("denied");
     expect(c2.personalization).toBe(false);
     expect(s.m.has("bvr_pz")).toBe(false);
-  });
-
-  it("evaluate respects audience and rollout", () => {
-    expect(evaluate({ ...FLAG, audience: "vip" }, "u1").variant).toBe("control");
-    expect(evaluate({ ...FLAG, audience: "vip" }, "u1", ["vip"]).variant).toBe("treatment");
-    expect(evaluate({ ...FLAG, rollout_pct: 0 }, "u1").exposure).toBe(false);
-    expect(evaluate({ ...FLAG, enabled: false }, "u1").variant).toBe("control");
   });
 
   it("globMatch escapes regex characters", () => {

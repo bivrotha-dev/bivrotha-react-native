@@ -199,7 +199,7 @@ describe("remote feature switches (MK-79)", () => {
     const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: e.f, batchSize: 1 });
     await c.setConsent("granted");
     expect(c.feature("pushToken")).toBe(false);
-    expect(c.feature("flags")).toBe(true);
+    expect(c.feature("messages")).toBe(true);
     await setPushToken(c, "tok", "expo");
     await c.screen("/home");
     await c.track("other");
@@ -229,8 +229,8 @@ describe("remote feature switches (MK-79)", () => {
     expect(names(e.batches)).toEqual([]);
   });
 
-  it("flags, messages and recommendations are switched off without a request", async () => {
-    const e = edge({ features: { flags: false, messages: false, recommendations: false } });
+  it("messages and recommendations are switched off without a request", async () => {
+    const e = edge({ features: { messages: false, recommendations: false } });
     const seen: string[] = [];
     const f: typeof fetch = async (u, i) => {
       seen.push(String(u));
@@ -240,7 +240,6 @@ describe("remote feature switches (MK-79)", () => {
     await c.setConsent("granted");
     await c.setPersonalization(true);
     seen.length = 0;
-    expect(await c.variant("checkout", { fallback: "off" })).toBe("off");
     expect(await c.recommendations({})).toEqual({
       fallback: "feature_disabled",
       items: [],

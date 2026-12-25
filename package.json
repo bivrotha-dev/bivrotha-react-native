@@ -1,7 +1,7 @@
 {
   "name": "@bivrotha/react-native",
   "version": "0.5.0",
-  "description": "Consent-first Bivrotha client for React Native and Expo: offline queue, lifecycle and screen events, deep-link attribution, flags, profile and recommendations.",
+  "description": "Consent-first Bivrotha client for React Native and Expo: offline queue, lifecycle and screen events, deep-link attribution, profile and recommendations.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/bivrotha-dev/bivrotha-react-native.git"

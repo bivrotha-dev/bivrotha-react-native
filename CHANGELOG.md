@@ -2,6 +2,12 @@
 
 All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [semver](https://semver.org/) (see STABILITY.md).
 
+## [Unreleased]
+
+### Removed
+
+- **Breaking.** Feature flags and experiments: `flag`, `flagValue`, `decision`, `exposed`, `flagSync`, `flagsReady`, `refreshFlags`, `flushFlagUsage`, the deprecated `variant` and `value`, `on("flags", fn)`, the `bootstrap` option, `bucket`, `evaluate`, `evaluateWith`, `matches` and their types. Migration: read flags with your flag provider's SDK; `$exposure` can still be sent with `track`.
+
 ## [0.5.0] - 2026-12-22
 
 The deprecation-notice period and the release-candidate week were waived for this pre-1.0 release; see Migration.

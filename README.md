@@ -3,7 +3,7 @@
 Consent-first event collection for React Native and Expo apps. Zero runtime dependencies, compiled
 JavaScript with TypeScript types, an offline disk queue with scheduled sends and backoff retry, the
 dashboard's remote rules (sampling, deny lists, redaction, kill switch), app lifecycle and screen
-events, deep-link attribution, push-token capture, feature flags, profile features and
+events, deep-link attribution, push-token capture, profile features and
 recommendations.
 
 ## Support
@@ -95,7 +95,7 @@ Universal links and app links reach `deep_link_opened` through `attachLifecycle`
 `utm_*` parameters and the path are kept.
 
 Remote feature switches. The dashboard's remote config can switch parts of this SDK off without a
-release: `features` maps `lifecycle`, `deepLinks`, `screens`, `pushToken`, `flags`, `recommendations`
+release: `features` maps `lifecycle`, `deepLinks`, `screens`, `pushToken`, `recommendations`
 and `messages` to `true` or `false`. `bvr.feature(name)` reads one (default `true`).
 
 Events wait on disk at most `maxEventAgeMs` (default 30 days, the edge's limit); older ones are dropped
@@ -180,7 +180,6 @@ your server for guaranteed delivery. Full recipe:
 ## Personalization
 
 ```ts
-const variant = await bvr.flag("checkout_v2", { fallback: "control" }); // local evaluation, one $exposure event
 const interests = await bvr.features(["affinity:*", "intent"]); // { "affinity:commerce.fashion": 0.7, intent: 2 }
 const ranked = await bvr.recommend({ candidateIds: ["l_1", "l_2", "l_3"], limit: 2 });
 // The one recommend body (docs/recommendations.md). Non-personal until personalization is on.
@@ -194,9 +193,8 @@ const recs = await bvr.recommendations({ slot: "home" });
 // lookalike / lookalikeScore send the visitor token (setVisitorToken) as X-Bivrotha-Visitor
 ```
 
-All three fail closed (fallback, `{}`, `[]`) with no network call unless analytics consent is
-`granted` **and** personalization is on. Flags are read once from `GET /v1/flags` and evaluated on
-the device with the same FNV-1a bucketing as the engine, so a user sees the same variant everywhere.
+All three fail closed (`{}`, `[]`, an empty list) with no network call unless analytics consent is
+`granted` **and** personalization is on.
 
 ## Hooks
 
@@ -205,19 +203,17 @@ the device with the same FNV-1a bucketing as the engine, so a user sees the same
 
 ```tsx
 // npm i @bivrotha/react
-import { BivrothaProvider, useFlag, useProfile, useRecommendations } from "@bivrotha/react/client";
+import { BivrothaProvider, useProfile, useRecommendations } from "@bivrotha/react/client";
 
 <BivrothaProvider client={bvr}>
   <App />
 </BivrothaProvider>;
 
-const variant = useFlag("checkout_v2", "control"); // "control" and no request until personalization is granted
-const items = useRecommendations({ candidateIds: ["l_1", "l_2"] }); // [] until then
+const items = useRecommendations({ candidateIds: ["l_1", "l_2"] }); // [] until personalization is granted
 ```
 
-After `bvr.setConsent(["analytics", "personalization"])` the hooks read `GET /v1/flags` and `POST
-/v1/recommend` and render again; after a revoke they show the fallbacks. `useFlagValue`,
-`useConsent` and `useTrack` come from the same entry.
+After `bvr.setConsent(["analytics", "personalization"])` the hooks read `POST
+/v1/recommend` and render again; after a revoke they show the fallbacks. `useConsent` and `useTrack` come from the same entry.
 
 ## Deprecated names
 
@@ -226,8 +222,6 @@ each warns once per process with its code.
 
 | Deprecated                          | Code        | Use                                   |
 | ----------------------------------- | ----------- | ------------------------------------- |
-| `variant(key, opts)`                | BV-DEP-0017 | `flag(key, opts)`                     |
-| `value(key, fallback, opts)`        | BV-DEP-0018 | `flagValue(key, fallback, opts)`      |
 | `consent`                           | BV-DEP-0019 | `consentState().analytics`            |
 | `personalization`                   | BV-DEP-0020 | `consentState().personalization`      |
 | `setPersonalization(on)`            | BV-DEP-0021 | `setConsent(purposes)`                |
@@ -433,7 +427,7 @@ takes anything with `runAsync`, `getFirstAsync` and `execAsync`, and keeps every
 | Member                                                                                                             | Purpose                                                                     |
 | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
 | `new Bivrotha<Events>({ propertyKey, storage, ...options })`                                                       | client; options below                                                       |
-| `setConsent(purposes)`, `consentState()`, `on("consent" \| "flags" \| "profile", fn)`                              | the purposes the person granted; the answer per purpose; subscribe          |
+| `setConsent(purposes)`, `consentState()`, `on("consent" \| "profile", fn)`                                         | the purposes the person granted; the answer per purpose; subscribe          |
 | `track(name, attrs?)`, `screen(name, attrs?)`, `identify({ accountId }, traits?)`, `reset()`, `flush()`            | collection; `flush()` resolves `{ sent, pending }`                          |
 | `setOnline(online)`, `resume()`, `destroy()`                                                                       | connectivity input; foreground (config + flush); stop timer and sends       |
 | `alias(previousId)`, `group(id, traits?)`                                                                          | alias and group (`$group_id` on later events)                               |
@@ -442,11 +436,10 @@ takes anything with `runAsync`, `getFirstAsync` and `execAsync`, and keeps every
 | `preferences.get()`, `.set(values)`, `.clear()`                                                                    | `/v1/profiles/{subject}/preferences` (analytics consent)                    |
 | `messages.list({ limit })`, `messages.markRead(ids)`                                                               | `/v1/profiles/{subject}/messages[/read]`                                    | in-app journey messages; analytics consent is enough |
 | `maxAccountsPerDevice` option (default 3)                                                                          | shared devices: past the cap, a fresh anonymous id                          |
-| `flag(key, { segments?, fallback? })`, `flagValue(key, fallback)`, `refreshFlags()`                                | feature flags                                                               |
 | `features(globs)`, `recommendations(body)`, `recommend({ candidateIds, limit? })`                                  | profile and recommendations (the one recommend body)                        |
 | `attachLifecycle(client, { AppState, Linking?, NetInfo? })`, `screenTracker`, `setPushToken`, `attributionFromUrl` | React Native glue                                                           |
 | `mmkvStorage(store)`, `sqliteStorage(db)`                                                                          | storage adapters (see Storage)                                              |
-| `uuidv7`, `bucket`, `evaluate`, `globMatch`, `rejectReason`, `redact`, `parseConfig`, `proxyEndpoint`              | pure helpers (exported for tests)                                           |
+| `uuidv7`, `globMatch`, `rejectReason`, `redact`, `parseConfig`, `proxyEndpoint`              | pure helpers (exported for tests)                                           |
 
 Options (the names and meanings of the browser SDK, `@bivrotha/sdk`):
 
@@ -466,7 +459,7 @@ Options (the names and meanings of the browser SDK, `@bivrotha/sdk`):
 | `sessionTimeoutMs`                       | 1800000 (30 min)                                           | inactivity after which events get a new `$session_id`; a cold start is always a new session                                            |
 | `remoteConfig`                           | `true`                                                     | read the remote config at the first grant and on every foreground                                                                      |
 | `beforeSend`                             | –                                                          | `(event) => event \| null`: edit or drop each event, after the remote rules                                                            |
-| `onError`                                | –                                                          | `({ kind, error, events?, status?, code? })`; kinds: `send`, `config`, `flags`, `hook`, `too_large`, `queue_overflow`, `queue_corrupt` |
+| `onError`                                | –                                                          | `({ kind, error, events?, status?, code? })`; kinds: `send`, `config`, `hook`, `too_large`, `queue_overflow`, `queue_corrupt` |
 | `debug`, `logger`                        | `"warn"`, `console`                                        | `true` or a level (`silent`, `error`, `warn`, `info`, `debug`); your own logger                                                        |
 | `maxAccountsPerDevice`                   | 3                                                          | shared devices: past the cap, a fresh anonymous id; remote value overrides                                                             |
 | `visitorToken`, `locale`, `fetch`, `now` | –                                                          | visitor token for profile reads; `context.locale`; test seams                                                                          |
@@ -474,18 +467,16 @@ Options (the names and meanings of the browser SDK, `@bivrotha/sdk`):
 A property on a regional host needs nothing in the app: the remote `endpoint` carries the host and
 the SDK applies it.
 
-## Typed events and flags
+## Typed events
 
 ```sh
 npm i -D @bivrotha/cli && npx bivrotha login   # once
 npx bivrotha generate --live --format ts-augment --register=@bivrotha/react-native --out src
-npx bivrotha generate flags --live --property <id> --register=@bivrotha/react-native --out src
 ```
 
-The two files merge your tracking plan and flags into `Register` of this package. After that
-`track("sigup")` is a compile error, an event with a required field needs its attributes, and
-`flag` and `flagValue` check flag keys, variants and value types. Without the files any event name
-and flag key compile, as before.
+The file merges your tracking plan into `Register` of this package. After that `track("sigup")` is
+a compile error and an event with a required field needs its attributes. Without the file any event
+name compiles, as before.
 
 ## Observing requests
 
