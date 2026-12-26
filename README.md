@@ -465,7 +465,7 @@ Options (the names and meanings of the browser SDK, `@bivrotha/sdk`):
 A property on a regional host needs nothing in the app: the remote `endpoint` carries the host and
 the SDK applies it.
 
-## Typed events
+## Generated event types
 
 ```sh
 npm i -D @bivrotha/cli && npx bivrotha login   # once
