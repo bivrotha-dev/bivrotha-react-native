@@ -3947,7 +3947,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
       subject: this.#accountId
         ? { propertyIdScoped: this.#anon, accountId: this.#accountId }
         : { propertyIdScoped: this.#anon },
-      // the edge rejects events without a purpose; events only leave after analytics consent.
+      // events only leave after analytics consent, so they name their purposes.
       // Analytics always, plus each other purpose granted so far (CS-27).
       purposes: wirePurposes(this.consentState()),
       context,
