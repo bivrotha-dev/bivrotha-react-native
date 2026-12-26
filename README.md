@@ -550,12 +550,6 @@ exported symbol has no release.
 |---|---|---|
 | `ConsentOptions` | `noticeVersion` | 0.5.0 |
 | `ConsentOptions` | `region` | 0.5.0 |
-| `FlagOpts` | `exposure` | 0.5.0 |
-| `FlagOpts` | `segments` | 0.3.0 |
-| `FlagOpts` | `traits` | 0.3.0 |
-| `FlagOpts` | `preferences` | 0.5.0 |
-| `FlagOpts` | `bucketId` | 0.5.0 |
-| `FlagOpts` | `fallback` | 0.3.0 |
 | `FlushOptions` | `once` | 0.5.0 |
 | `FlushOptions` | `timeoutMs` | 0.5.0 |
 | `GroupClientOptions` | `token` | 0.5.0 |
@@ -565,7 +559,6 @@ exported symbol has no release.
 | `Options` | `propertyKey` | 0.1.0 |
 | `Options` | `recommendTimeoutMs` | 0.5.0 |
 | `Options` | `throwOnError` | 0.5.0 |
-| `Options` | `bootstrap` | 0.5.0 |
 | `Options` | `groupId` | 0.5.0 |
 | `Options` | `groups` | 0.5.0 |
 | `Options` | `groupToken` | 0.5.0 |
@@ -632,7 +625,6 @@ exported symbol has no release.
 | `RemoteConfig` | `plugins` | 0.5.0 |
 | `RemoteConfig` | `slots` | 0.5.0 |
 | `RemoteConfig` | `sdk` | 0.5.0 |
-| `RemoteConfig` | `flagsStream` | 0.5.0 |
 | `ScrubOptions` | `allow` | 0.5.0 |
 | `ScrubOptions` | `deny` | 0.5.0 |
 | `SendOptions` | `actor` | 0.5.0 |

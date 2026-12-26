@@ -186,4 +186,3 @@ describe("app life-cycle events (EV-48, conformance appLifecycle)", () => {
     expect(loadNative()).toBeUndefined();
   });
 });
-

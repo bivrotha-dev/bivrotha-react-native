@@ -2,12 +2,7 @@
 // identify with traits, on(), the flush receipt, the remote `purposes` map and the stored list.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { exerciseClient, pinned, purposeListCases } from "../../client-contract.test-d";
-import {
-  Bivrotha,
-  type BivrothaClient,
-  type Storage,
-  type WireEvent,
-} from "../src/index";
+import { Bivrotha, type BivrothaClient, type Storage, type WireEvent } from "../src/index";
 import { unwire } from "./wire";
 
 const quiet = { error() {}, warn() {}, info() {}, debug() {} };
