@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import whole from "../../conformance.json" with { type: "json" };
+import whole from "../testdata/conformance.json" with { type: "json" };
 import { Bivrotha, SDK_VERSION, type Storage } from "../src/index";
 import { compareVersions, resetSdkVersionNotices } from "../src/rules";
 

@@ -1,6 +1,6 @@
 // The recommendBatch section of the one conformance file (RC-48): sdk/conformance.d/rc-p19.json.
 import { describe, expect, it } from "vitest";
-import whole from "../../conformance.json" with { type: "json" };
+import whole from "../testdata/conformance.json" with { type: "json" };
 import { Bivrotha, type Storage } from "../src/index";
 
 interface Case {

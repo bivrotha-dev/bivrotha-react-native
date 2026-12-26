@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import conformance from "../../conformance.d/ev-p17.json" with { type: "json" };
+import conformance from "../testdata/conformance.d/ev-p17.json" with { type: "json" };
 import {
   hostFrom,
   loadNative,

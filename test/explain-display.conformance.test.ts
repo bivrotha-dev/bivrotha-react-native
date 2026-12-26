@@ -2,7 +2,7 @@
 // The mobile client reads its own anonymous id, so the case's subject, method and path do not
 // apply; the query and the failure before the call do.
 import { describe, expect, it } from "vitest";
-import whole from "../../conformance.json" with { type: "json" };
+import whole from "../testdata/conformance.json" with { type: "json" };
 import { Bivrotha, type Storage } from "../src/index";
 
 interface Case {

@@ -1,6 +1,6 @@
 // PF-71: a preferences read can ask for entries by key, a short name or an aspect key.
 import { expect, it } from "vitest";
-import suite from "../../conformance.json" with { type: "json" };
+import suite from "../testdata/conformance.json" with { type: "json" };
 import { Bivrotha } from "../src/index";
 
 type Case = {

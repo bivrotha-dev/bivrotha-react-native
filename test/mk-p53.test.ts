@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import whole from "../../conformance.json" with { type: "json" };
+import whole from "../testdata/conformance.json" with { type: "json" };
 import { Bivrotha, type Storage, type WireEvent } from "../src/index";
 
 // MK-92, MK-93: suggestion feedback (conformance suggestionFeedback) and the profile `set` option.
