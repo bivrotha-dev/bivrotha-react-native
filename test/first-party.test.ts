@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import suite from "../../conformance.json";
+import suite from "../testdata/conformance.json";
 import { createFirstPartyHandoff } from "../src/first-party";
 import { attachLifecycle } from "../src/lifecycle";
 

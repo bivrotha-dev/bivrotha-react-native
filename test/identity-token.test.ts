@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import whole from "../../conformance.json" with { type: "json" };
+import whole from "../testdata/conformance.json" with { type: "json" };
 import { Bivrotha, type Storage } from "../src/index";
 
 // The shared cases (sdk/conformance.d/in-p37.json) for identityToken (IN-71).

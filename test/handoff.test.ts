@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import suite from "../../conformance.d/in-p42.json" with { type: "json" };
+import suite from "../testdata/conformance.d/in-p42.json" with { type: "json" };
 import { createHandoff } from "../src/handoff";
 
 type Case = {

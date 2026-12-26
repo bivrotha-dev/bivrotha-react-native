@@ -1,6 +1,6 @@
 // The mobile cases of the `wrongRegion` section of sdk/conformance.json (CS-56).
 import { expect, it } from "vitest";
-import whole from "../../conformance.json" with { type: "json" };
+import whole from "../testdata/conformance.json" with { type: "json" };
 import { Bivrotha, type SdkError, type Storage } from "../src/index";
 
 type Case = {
