@@ -7,7 +7,6 @@ import {
   globMatch,
   type Storage,
   screenTracker,
-  setPushToken,
   uuidv7,
 } from "../src/index";
 
@@ -281,7 +280,6 @@ describe("lifecycle", () => {
     route = "Cart";
     onChange();
     await new Promise((r) => setTimeout(r, 0));
-    await setPushToken(c, "tok", "fcm");
     await c.flush();
     const events = e.calls.flatMap(
       (x) =>
@@ -290,8 +288,6 @@ describe("lifecycle", () => {
     expect(events.map((x) => noSession(x.attributes))).toEqual([
       { screen: "Home" },
       { screen: "Cart", from: "Home" },
-      { provider: "fcm", token: "tok" },
-      { "contact.push_token_present": true },
     ]);
   });
 });
@@ -314,7 +310,6 @@ describe("expo config plugin", () => {
     expect(types.map((t) => t.NSPrivacyCollectedDataType)).toEqual([
       "NSPrivacyCollectedDataTypeUserID",
       "NSPrivacyCollectedDataTypeProductInteraction",
-      "NSPrivacyCollectedDataTypeDeviceID",
     ]);
     expect(twice.ios.privacyManifests.NSPrivacyTracking).toBe(false);
     expect(twice.extra.bivrotha).toEqual({ propertyKey: "pk_1", app: { name: "app" } });

@@ -8,7 +8,7 @@ import {
   VERSION_KEYS,
 } from "../src/auto-lifecycle";
 import { Bivrotha, type Storage, type WireEvent } from "../src/index";
-import { attachLifecycle, pushOpened, pushReceived } from "../src/lifecycle";
+import { attachLifecycle } from "../src/lifecycle";
 
 const mem = (m = new Map<string, string>()): Storage => ({
   getItem: async (k) => m.get(k) ?? null,
@@ -68,11 +68,6 @@ const KEPT = new Set([
   "link",
   "utm_source",
   "utm_medium",
-  "message_id",
-  "campaign_id",
-  "journey_id",
-  "channel",
-  "action",
 ]);
 const shape = (sent: WireEvent[]) =>
   sent.map((e) => [
@@ -94,14 +89,6 @@ type LifeCase = {
   };
 };
 const life = (conformance as unknown as { appLifecycle: { cases: LifeCase[] } }).appLifecycle.cases;
-type PushCase = {
-  name: string;
-  consent: "granted" | "unknown";
-  steps: { do: "pushReceived" | "pushOpened"; payload: Record<string, unknown>; action?: string }[];
-  expect: { events: [string, Record<string, unknown>][] };
-};
-const pushes = (conformance as unknown as { pushReceipts: { cases: PushCase[] } }).pushReceipts
-  .cases;
 
 describe("app life-cycle events (EV-48, conformance appLifecycle)", () => {
   for (const c of life)
@@ -200,24 +187,3 @@ describe("app life-cycle events (EV-48, conformance appLifecycle)", () => {
   });
 });
 
-describe("push received and opened (EV-48, conformance pushReceipts)", () => {
-  for (const c of pushes)
-    it(c.name, async () => {
-      const { c: bv, sent, ready } = client(mem(), c.consent);
-      await ready;
-      for (const s of c.steps) {
-        if (s.do === "pushReceived") await pushReceived(bv, s.payload);
-        else await pushOpened(bv, s.payload, s.action);
-      }
-      await bv.flush();
-      expect(shape(sent)).toEqual(c.expect.events);
-    });
-
-  it("each helper tells whether it sent anything", async () => {
-    const { c, ready } = client(mem(), "granted");
-    await ready;
-    expect(await pushReceived(c, { bivrotha_message_id: "m" })).toBe(true);
-    expect(await pushReceived(c, { aps: {} })).toBe(false);
-    expect(await pushOpened(c, null)).toBe(false);
-  });
-});

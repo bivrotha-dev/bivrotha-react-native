@@ -3,7 +3,7 @@
 Consent-first event collection for React Native and Expo apps. Zero runtime dependencies, compiled
 JavaScript with TypeScript types, an offline disk queue with scheduled sends and backoff retry, the
 dashboard's remote rules (sampling, deny lists, redaction, kill switch), app lifecycle and screen
-events, deep-link attribution, push-token capture, profile features and
+events, deep-link attribution, profile features and
 recommendations.
 
 ## Support
@@ -36,7 +36,7 @@ data this SDK sends and exposes your key as `Constants.expoConfig.extra.bivrotha
 ```ts
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { AppState, Linking } from "react-native";
-import { Bivrotha, attachLifecycle, screenTracker, setPushToken } from "@bivrotha/react-native";
+import { Bivrotha, attachLifecycle, screenTracker } from "@bivrotha/react-native";
 
 export const bvr = new Bivrotha({
   propertyKey: "bvp_...",
@@ -55,7 +55,6 @@ await bvr.setConsent(["analytics", "personalization"]); // exactly these are gra
 
 await bvr.track("listing_viewed", { listingId: "l_1" });
 await bvr.identify({ accountId: "acct_123" }, { plan: "pro" });
-await setPushToken(bvr, fcmToken, "fcm");
 ```
 
 Start with the consent your app already holds, so the first `track()` is not held back:
@@ -95,8 +94,8 @@ Universal links and app links reach `deep_link_opened` through `attachLifecycle`
 `utm_*` parameters and the path are kept.
 
 Remote feature switches. The dashboard's remote config can switch parts of this SDK off without a
-release: `features` maps `lifecycle`, `deepLinks`, `screens`, `pushToken`, `recommendations`
-and `messages` to `true` or `false`. `bvr.feature(name)` reads one (default `true`).
+release: `features` maps `lifecycle`, `deepLinks`, `screens` and
+`recommendations` to `true` or `false`. `bvr.feature(name)` reads one (default `true`).
 
 Events wait on disk at most `maxEventAgeMs` (default 30 days, the edge's limit); older ones are dropped
 when the queue is sent and counted in `bvr.droppedExpired`. Every batch carries `sentAt`, the device
@@ -434,10 +433,9 @@ takes anything with `runAsync`, `getFirstAsync` and `execAsync`, and keeps every
 | `refreshConfig()`, `config`                                                                                        | `GET /v1/sdk-config` now; the config in force (see Remote config on mobile) |
 | `profile({ include?, keys?, explain? })`                                                                           | `GET /v1/profiles/{subject}` (personalization consent)                      |
 | `preferences.get()`, `.set(values)`, `.clear()`                                                                    | `/v1/profiles/{subject}/preferences` (analytics consent)                    |
-| `messages.list({ limit })`, `messages.markRead(ids)`                                                               | `/v1/profiles/{subject}/messages[/read]`                                    | in-app journey messages; analytics consent is enough |
 | `maxAccountsPerDevice` option (default 3)                                                                          | shared devices: past the cap, a fresh anonymous id                          |
 | `features(globs)`, `recommendations(body)`, `recommend({ candidateIds, limit? })`                                  | profile and recommendations (the one recommend body)                        |
-| `attachLifecycle(client, { AppState, Linking?, NetInfo? })`, `screenTracker`, `setPushToken`, `attributionFromUrl` | React Native glue                                                           |
+| `attachLifecycle(client, { AppState, Linking?, NetInfo? })`, `screenTracker`, `attributionFromUrl` | React Native glue                                                           |
 | `mmkvStorage(store)`, `sqliteStorage(db)`                                                                          | storage adapters (see Storage)                                              |
 | `uuidv7`, `globMatch`, `rejectReason`, `redact`, `parseConfig`, `proxyEndpoint`              | pure helpers (exported for tests)                                           |
 

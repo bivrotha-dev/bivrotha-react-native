@@ -8,7 +8,6 @@ import {
   routeTemplate,
   type Storage,
   segmentScreenTracker,
-  setPushToken,
   type WireEvent,
 } from "../src/index";
 import { unwire } from "./wire";
@@ -186,21 +185,20 @@ describe("initial consent options", () => {
 describe("remote feature switches (MK-79)", () => {
   it("parseConfig keeps boolean switches only", () => {
     expect(
-      parseConfig({ features: { pushToken: false, screens: true, x: "no" } }).features,
+      parseConfig({ features: { deepLinks: false, screens: true, x: "no" } }).features,
     ).toEqual({
-      pushToken: false,
+      deepLinks: false,
       screens: true,
     });
     expect(parseConfig({ features: [1] }).features).toBeUndefined();
   });
 
-  it("pushToken false: setPushToken sends nothing; screens false: no screen_view", async () => {
-    const e = edge({ features: { pushToken: false, screens: false } });
+  it("screens false: no screen_view", async () => {
+    const e = edge({ features: { screens: false } });
     const c = new Bivrotha({ propertyKey: "pk", storage: mem(), fetch: e.f, batchSize: 1 });
     await c.setConsent("granted");
-    expect(c.feature("pushToken")).toBe(false);
-    expect(c.feature("messages")).toBe(true);
-    await setPushToken(c, "tok", "expo");
+    expect(c.feature("screens")).toBe(false);
+    expect(c.feature("lifecycle")).toBe(true);
     await c.screen("/home");
     await c.track("other");
     expect(names(e.batches)).toEqual(["other"]);
@@ -229,8 +227,8 @@ describe("remote feature switches (MK-79)", () => {
     expect(names(e.batches)).toEqual([]);
   });
 
-  it("messages and recommendations are switched off without a request", async () => {
-    const e = edge({ features: { messages: false, recommendations: false } });
+  it("recommendations are switched off without a request", async () => {
+    const e = edge({ features: { recommendations: false } });
     const seen: string[] = [];
     const f: typeof fetch = async (u, i) => {
       seen.push(String(u));
@@ -245,8 +243,6 @@ describe("remote feature switches (MK-79)", () => {
       items: [],
       personalized: false,
     });
-    expect(await c.messages.list()).toEqual([]);
-    expect(await c.messages.markRead(["m1"])).toBe(0);
     expect(seen).toEqual([]);
   });
 });

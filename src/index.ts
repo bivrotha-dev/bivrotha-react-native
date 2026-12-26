@@ -74,7 +74,7 @@ const SUBSCRIPTIONS_ROUTE = "/v1/subscriptions";
 
 // Zero-dependency mobile client. React Native supplies fetch; persistence is any
 // AsyncStorage-shaped object (see ./storage for the adapters); the queue layout is in ./queue.
-// App lifecycle, screens, deep links and push tokens live in ./lifecycle (pass RN modules in).
+// App lifecycle, screens and deep links live in ./lifecycle (pass RN modules in).
 export type { ReadMeta, ServerTiming } from "./deadline.js";
 export type ConsentStatus = "granted" | "denied" | "unknown";
 export type { BivrothaClient } from "./client.gen.js";
@@ -358,32 +358,6 @@ export interface Logger {
   warn(...a: unknown[]): void;
   info(...a: unknown[]): void;
   debug(...a: unknown[]): void;
-}
-
-/** An unread in-app message a journey sent to the install (the app renders `template`). */
-export interface InAppMessage {
-  id: string;
-  journeyId: string;
-  step: string;
-  template: string;
-  createdAt: string;
-  /** What the send step carried; `{}` when none. */
-  data?: Record<string, unknown>;
-  /** 0 to 100, higher first (default 50); the list is already in this order. */
-  priority?: number;
-  /** When the message stops being listed (ISO time). */
-  expiresAt?: string;
-  /** Journeys that enrol once per object (an `enrolKey`): the object this message is about, e.g. an item id. */
-  enrolKey?: string;
-  /**
-   * The recommend answers `data` carries, by data key: `{recId, strategy, slot?}`. Report a click on
-   * one of its items with `recommendation_clicked {recId, slot, itemId}` so the journey's stats count it.
-   */
-  recommendations?: Record<string, { recId: string; strategy: string; slot?: string }>;
-  /** Journeys with a split step: the arm this person is in (the latest split on the path), so the app can render the variant. */
-  arm?: string;
-  /** Only `true`, and only on a message made by a journey test send: badge it, it is not a real send. */
-  test?: boolean;
 }
 
 export interface RetryPolicy {
@@ -1898,7 +1872,7 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
 
   /**
    * Whether a feature is on: false only when the remote config (sdk-config `features`) switched it
-   * off. Lifecycle, screens, deepLinks, pushToken, messages and recommendations are read here.
+   * off. Lifecycle, screens, deepLinks and recommendations are read here.
    */
   feature(name: string): boolean {
     return this.#cfg.features?.[name] !== false;
@@ -3544,64 +3518,6 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
   }
 
   /**
-   * Native in-app channel: journey messages sent to "in_app" wait here for the app to show them.
-   * Sending already required the journey's consent purpose, so reading needs only consent (a
-   * stable id). `list` is newest first; `markRead` returns how many changed.
-   */
-  readonly messages = {
-    list: async (o: { limit?: number } = {}): Promise<InAppMessage[]> => {
-      await this.#init;
-      if (this.#status !== "granted" || !this.feature("messages")) return [];
-      const lim = o.limit ? `&limit=${o.limit}` : "";
-      const j = (await this.#get(
-        `${this.#msgPath()}?k=${encodeURIComponent(this.#o.propertyKey)}${lim}`,
-      )) as { messages?: InAppMessage[] };
-      return j.messages ?? [];
-    },
-    markRead: async (ids: string[]): Promise<number> => {
-      await this.#init;
-      if (this.#status !== "granted" || ids.length === 0 || !this.feature("messages")) return 0;
-      const res = await this.#fetch(
-        `${this.#base()}${this.#msgPath()}/read?k=${encodeURIComponent(this.#o.propertyKey)}`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json", ...this.#visitorHeaders() },
-          body: JSON.stringify({ ids: ids.slice(0, 100) }),
-        },
-      );
-      if (!res.ok) return failed(res, "messages");
-      return ((await res.json()) as { read?: number }).read ?? 0;
-    },
-    /** Unread messages, for a badge; 0 without consent. */
-    count: async (): Promise<number> => {
-      await this.#init;
-      if (this.#status !== "granted" || !this.feature("messages")) return 0;
-      const j = (await this.#get(
-        `${this.#msgPath()}/count?k=${encodeURIComponent(this.#o.propertyKey)}`,
-      )) as { unread?: number };
-      return j.unread ?? 0;
-    },
-    /**
-     * Records `shown` (stays unread), `clicked` or `dismissed` (both read it); each is counted once per
-     * message and reaches the journey's stats. Returns how many changed.
-     */
-    track: async (ids: string[], outcome: "shown" | "clicked" | "dismissed"): Promise<number> => {
-      await this.#init;
-      if (this.#status !== "granted" || ids.length === 0 || !this.feature("messages")) return 0;
-      const res = await this.#fetch(
-        `${this.#base()}${this.#msgPath()}/read?k=${encodeURIComponent(this.#o.propertyKey)}`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json", ...this.#visitorHeaders() },
-          body: JSON.stringify({ ids: ids.slice(0, 100), outcome }),
-        },
-      );
-      if (!res.ok) return failed(res, "messages");
-      return ((await res.json()) as { read?: number }).read ?? 0;
-    },
-  };
-
-  /**
    * Sets whether email, SMS or push may still be used to message this app user (POST
    * /v1/subscriptions, IN-21). It lands on every id of the person; messaging destinations skip a
    * channel that is not subscribed. No grant is needed: stopping messages is always allowed.
@@ -3627,10 +3543,6 @@ export class Bivrotha<E extends EventMap = RegisteredEvents> implements Bivrotha
     );
     if (!res.ok) throw new Error(`subscriptions: status ${res.status}`);
     return (await res.json()) as { channel: string; state: string };
-  }
-
-  #msgPath(): string {
-    return ROUTES.messages.replace("{subject}", encodeURIComponent(this.subjectId()));
   }
 
   async #prefs<T = Preferences>(
@@ -4118,13 +4030,10 @@ export {
   attachLifecycle,
   attributionFromUrl,
   backgroundFlush,
-  pushOpened,
-  pushReceived,
   routeTemplate,
   routeTracker,
   screenTracker,
   segmentScreenTracker,
-  setPushToken,
 } from "./lifecycle.js";
 export { PROFILE_LIMIT_RULE, profileLimitsOf } from "./profile-limits.js";
 export {

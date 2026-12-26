@@ -60,7 +60,7 @@ export interface RemoteConfig {
   /** The property's session timeout in seconds (event policy, 60 to 86400). Absent: 1800. */
   sessionTimeoutSeconds?: number;
   /**
-   * Feature switches (lifecycle, screens, deepLinks, pushToken, messages, recommendations).
+   * Feature switches (lifecycle, screens, deepLinks, recommendations).
    * `false` turns a feature off without a store release; a missing key leaves it on.
    */
   features?: Record<string, boolean>;

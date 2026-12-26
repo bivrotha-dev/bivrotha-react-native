@@ -15,7 +15,6 @@ const COLLECTED = [
     ],
   ],
   ["NSPrivacyCollectedDataTypeProductInteraction", ["NSPrivacyCollectedDataTypePurposeAnalytics"]],
-  ["NSPrivacyCollectedDataTypeDeviceID", ["NSPrivacyCollectedDataTypePurposeAppFunctionality"]], // push token
 ];
 
 function privacyManifest(existing) {
